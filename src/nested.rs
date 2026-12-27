@@ -63,6 +63,7 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
             None
         };
     let start = Instant::now();
+    let mut last_client_frame = Instant::now();
     let mut children = Children::default();
     let mut last_cursor = None;
     backend.window().request_redraw();
@@ -168,6 +169,16 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
                 draw_render_elements(&mut frame, 1.0, &elements, &[damage])?;
                 let _ = frame.finish()?;
             }
+            display.flush_clients()?;
+            backend.submit(Some(&[damage]))?;
+            backend.window().request_redraw();
+        }
+        // wl_surface.frame is a drawing opportunity, not presentation feedback.
+        // A nested application's frame loop must not stall when the outer
+        // Winit window's redraw event is parked. Pace mapped nested clients
+        // on a bounded clock independently of the host EGL submission.
+        if last_client_frame.elapsed() >= Duration::from_millis(16) {
+            last_client_frame = Instant::now();
             let time = start.elapsed();
             for window in server.space.elements() {
                 window.send_frame(
@@ -185,11 +196,10 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
                     |_, _| Some(server.output.clone()),
                 );
             }
-            display.flush_clients()?;
-            backend.submit(Some(&[damage]))?;
             backend.window().request_redraw();
-        } else {
-            display.flush_clients()?;
+        }
+        display.flush_clients()?;
+        if !redraw {
             std::thread::sleep(Duration::from_millis(2));
         }
     }

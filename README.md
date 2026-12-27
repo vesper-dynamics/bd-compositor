@@ -63,3 +63,8 @@ starts its own temporary private D-Bus daemon and the cooperating shell, and
 allows explicit top/bottom placement. No service claims a host-session name
 or installs a real hardware session. Ordinary shortcut clients receive the
 nested bus address but not the private-service marker or shell credential.
+
+Nested frame callbacks are paced independently of outer Winit redraw events,
+so an idle outer frame does not leave mapped clients waiting forever for a
+drawing opportunity. `../baby-dragon/scripts/theme-sync-smoke` tests two actual
+private Wayland clients automatically repainting after a shared palette choice.
