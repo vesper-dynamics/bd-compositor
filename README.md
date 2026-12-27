@@ -18,7 +18,7 @@ The compositor prints its private Wayland socket name. From another terminal, ru
 - XDG toplevels and popups, WLR layer shell, output and seat globals, clipboard/data-device protocol.
 - Keyboard and pointer routing, explicit click focus, validated move/resize requests, maximize/restore, fullscreen, snap, minimize/restore and four virtual workspaces.
 - XDG popup position constraints and Smithay popup grabs authorized by a fresh matching seat event.
-- Read-only ext-foreign-toplevel-list-v1: mapped window titles and application IDs for clients on the private nested display. The protocol does not supply window control.
+- Read-only ext-foreign-toplevel-list-v1: mapped window titles and application IDs for clients on the private nested display. The standard protocol is read-only; an explicitly spawned cooperating shell can additionally use the opt-in private control channel.
 - A private real-client test verifies SHM mapping, foreign-toplevel updates, panel geometry, maximize/fullscreen/restore, minimize, workspace moves, and valid/invalid popup serials.
 
 ### Nested shortcuts
@@ -39,6 +39,20 @@ cargo run --locked -- --nested \
 
 Programs are literal argv, started only on the deliberate shortcut. The child receives the nested Wayland display and no X11 DISPLAY; application behavior outside the compositor is still its own. No launch shortcuts are enabled by default. Named cursors use the host window's cursor theme; client cursor images are rendered with their hotspots inside the nested scene. No host cursor setting is changed.
 
-This is a compositor foundation, not an installable desktop session yet. Physical rendering, client resize behavior, real menu/grab interaction and client interoperability need manual nested smoke tests. Shell control/workspace protocols, real shortcut/cursor tests, multi-output, session locking, DRM/KMS, and hardware input remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
+This is a compositor foundation, not an installable desktop session yet. Physical rendering, client resize behavior, real menu/grab interaction and client interoperability need manual nested smoke tests. Real keyboard/pointer/menu and shortcut/cursor tests, multi-output, session locking, DRM/KMS, and hardware input remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
 
 MIT; Smithay attribution is in docs/SMITHAY-LICENSE.txt.
+
+## Cooperating shell with live task controls
+
+Build bd-desktop in its sibling checkout, then explicitly start it with the nested compositor:
+
+```sh
+cargo run --locked -- --nested \
+  --shell-program ../bd-desktop/target/debug/bd-desktop \
+  --shell-arg --panel --shell-arg --live-tasks --shell-arg --reserve
+```
+
+The compositor starts just the requested shell on its private Wayland socket and provides a separate mode-0600, randomized local control socket with a per-session bearer. The shell can ask for snapshots or explicitly activate, minimize and switch workspaces. This is cooperative same-user isolation, not a sandbox against hostile processes running as the same OS user. The ordinary Wayland client socket has only the read-only list. No control socket exists in default --nested mode.
+
+The integration map's optional `../baby-dragon/scripts/nested-smoke` uses a separate virtual KWin instance, temporary home/runtime/DBus and software rendering. It verified mapped GPUI window/panel, 44 px reservation and authorized control. It does not use your running Plasma session or test physical GPU, real pointer/keyboard/menu behavior, or DRM.

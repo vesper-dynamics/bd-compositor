@@ -190,6 +190,7 @@ impl Server {
         if self.space.element_location(window).is_none() {
             return;
         }
+        self.workspace_focus[self.workspace] = Some(window.clone());
         self.space.raise_element(window, true);
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(
@@ -209,7 +210,10 @@ impl Server {
             entry.minimized = true;
             self.space.unmap_elem(window);
         }
-        if self.focused_window().as_ref() == Some(window) {
+        if self.focused_window().as_ref() == Some(window)
+            || self.workspace_focus[self.workspace].as_ref() == Some(window)
+        {
+            self.workspace_focus[self.workspace] = None;
             if let Some(next) = self.space.elements().last().cloned() {
                 self.focus_window(&next);
             } else if let Some(keyboard) = self.seat.get_keyboard() {

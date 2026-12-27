@@ -1,6 +1,7 @@
 //! Baby Dragon compositor foundation. A separate nested Wayland display,
 //! never a login-session installer, with no automatic client launches.
 #![deny(missing_docs)]
+mod control;
 mod input;
 pub mod launch;
 pub mod nested;

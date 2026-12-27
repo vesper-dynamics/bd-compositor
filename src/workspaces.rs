@@ -7,7 +7,9 @@ impl Server {
         if next >= self.workspace_focus.len() || next == self.workspace {
             return;
         }
-        self.workspace_focus[self.workspace] = self.focused_window();
+        if let Some(focused) = self.focused_window() {
+            self.workspace_focus[self.workspace] = Some(focused);
+        }
         self.input_authority = None;
         self.finish_drag();
         let old: Vec<_> = self.space.elements().cloned().collect();

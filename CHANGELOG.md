@@ -4,3 +4,5 @@
 - Private protocol negotiation test for window and panel.
 
 - Window placement and workspace state; validated grabs and resize geometry; foreign-toplevel list; richer private protocol tests.
+
+- Opt-in private typed shell control; parent-redraw-paced nested rendering and proper host-window close. Separate virtual KWin integration passed.

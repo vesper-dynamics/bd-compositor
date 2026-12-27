@@ -6,17 +6,17 @@ Keep small focused modules, forbid local unsafe code where possible, and run scr
 
 - [x] Nested window operation implementation: edge/corner resize, minimize/restore, fullscreen, close, half-screen snap and maximize/restore. Private protocol/geometry tests pass; live pointer and shortcut smoke tests pending.
 - [x] Validated XDG popup and pointer/keyboard grabs (private protocol test).
-- [ ] Real GPUI/Qt/GTK nested menus and tooltips smoke tests.
+- [ ] Real GPUI/Qt/GTK nested menus and tooltips smoke tests. Virtual KWin GPUI window/panel rendering passes.
 - [x] Read-only ext-foreign-toplevel-list and four virtual workspaces, switch/move, Alt+Tab. Private state tests pass.
-- [ ] Shell control/workspace protocol and taskbar integration.
+- [x] Explicit private shell control and workspace pills, task activate/minimize; integration smoke passed in separate virtual KWin with real GPUI clients.
 - [x] Nested close/fullscreen/snap/maximize/minimize/workspace shortcuts implemented.
 - [x] Opt-in Super+Space launcher and Super+Enter terminal with literal configured argv; named host-theme cursor and client surface rendering.
 - [ ] Live nested shortcut and cursor behavior verification; direct hardware xcursor theme backend.
 
 ## 2. Desktop shell
 
-- [ ] Live taskbar and workspace bar with explicit focus/minimize and workspace pills.
-- [ ] XDG icon resolution, configured terminal for Terminal=true, keyboard-first launcher (Up/Down/Enter/Escape, optional single-Enter launch).
+- [x] Optional live taskbar/workspace pills with explicit focus/minimize/restore; isolated integration test.
+- [x] XDG icon resolution, configured terminal for Terminal=true, keyboard-first launcher (Up/Down/Enter/Escape, optional single-Enter launch). Headless model and renderer checks; real keyboard smoke pending.
 - [ ] D-Bus notification daemon, layer-shell toasts, dismissal/actions/history. Scope the bus to the Baby Dragon session.
 - [ ] Isolated clock/date/calendar, audio (PipeWire/WirePlumber), network (NetworkManager), power/session (logind/UPower), tray (SNI) adapters. Effects require deliberate user action.
 - [ ] Real compositor focus and cooperating app semantic events feed bd-collaboration and bd-context; no duplicate history or ambient capture.

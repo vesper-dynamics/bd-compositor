@@ -51,19 +51,36 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
             .unwrap_or("unknown")
     );
     println!("No clients are started automatically. Close this host window to stop.");
+    let mut control = if server.launch_config.has_shell() {
+        Some(crate::control::Control::new()?)
+    } else {
+        None
+    };
+    let mut shell_child =
+        if let (Some(control), Some(socket)) = (control.as_ref(), listener.socket_name()) {
+            server.launch_config.start_shell(socket, control)?
+        } else {
+            None
+        };
     let start = Instant::now();
     let mut children = Children::default();
     let mut last_cursor = None;
+    backend.window().request_redraw();
     loop {
+        let mut redraw = false;
+        let mut closing = false;
         let size = backend.window_size();
         if matches!(
             events.dispatch_new_events(|event| match event {
                 WinitEvent::Resized { size, .. } => server.resize((size.w, size.h).into()),
                 WinitEvent::Input(event) => server.input(event, (size.w, size.h).into()),
+                WinitEvent::Redraw => redraw = true,
+                WinitEvent::CloseRequested => closing = true,
                 _ => {}
             }),
             PumpStatus::Exit(_)
-        ) {
+        ) || closing
+        {
             break;
         }
         while let Some(stream) = listener.accept()? {
@@ -73,6 +90,15 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
         server.validate_imports(backend.renderer());
         server.refresh();
         children.reap();
+        if let Some(child) = shell_child.as_mut()
+            && !matches!(child.try_wait(), Ok(None))
+        {
+            shell_child = None;
+            control = None;
+        }
+        if let Some(control) = control.as_mut() {
+            control.pump(&mut server);
+        }
         if let Some(kind) = server.pending_launch.take()
             && let Some(socket) = listener.socket_name()
         {
@@ -97,7 +123,7 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
             last_cursor = Some(cursor.clone());
         }
         let size = backend.window_size();
-        if size.w > 0 && size.h > 0 {
+        if redraw && size.w > 0 && size.h > 0 {
             let damage = Rectangle::from_size(size);
             {
                 let (renderer, mut framebuffer) = backend.bind()?;
@@ -161,9 +187,10 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
             }
             display.flush_clients()?;
             backend.submit(Some(&[damage]))?;
+            backend.window().request_redraw();
         } else {
             display.flush_clients()?;
-            std::thread::sleep(Duration::from_millis(16));
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
     Ok(())

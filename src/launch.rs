@@ -19,6 +19,7 @@ pub struct Program {
 pub struct LaunchConfig {
     launcher: Option<Program>,
     terminal: Option<Program>,
+    shell: Option<Program>,
 }
 impl LaunchConfig {
     /// Parse only the documented explicit flags; program arguments are literal.
@@ -43,6 +44,18 @@ impl LaunchConfig {
                         args: vec![],
                     })
                 }
+                "--shell-program" if config.shell.is_none() => {
+                    config.shell = Some(Program {
+                        executable: value,
+                        args: vec![],
+                    })
+                }
+                "--shell-arg" => config
+                    .shell
+                    .as_mut()
+                    .ok_or("configure shell program first")?
+                    .args
+                    .push(value),
                 "--launcher-arg" => config
                     .launcher
                     .as_mut()
@@ -62,6 +75,30 @@ impl LaunchConfig {
             return Err("missing launch option value");
         }
         Ok(config)
+    }
+    pub(crate) fn has_shell(&self) -> bool {
+        self.shell.is_some()
+    }
+    pub(crate) fn start_shell(
+        &self,
+        display: &OsStr,
+        control: &crate::control::Control,
+    ) -> std::io::Result<Option<Child>> {
+        let Some(program) = &self.shell else {
+            return Ok(None);
+        };
+        let mut command = Command::new(&program.executable);
+        command
+            .args(&program.args)
+            .env("WAYLAND_DISPLAY", display)
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .env("XDG_SESSION_TYPE", "wayland")
+            .env("QT_QPA_PLATFORM", "wayland")
+            .env("GDK_BACKEND", "wayland")
+            .env("BD_CONTROL_SOCKET", control.path())
+            .env("BD_CONTROL_TOKEN", control.token());
+        command.spawn().map(Some)
     }
     pub(crate) fn enabled(&self, kind: LaunchKind) -> bool {
         self.program(kind).is_some()
@@ -132,6 +169,8 @@ impl Children {
             .env("WAYLAND_DISPLAY", display)
             .env_remove("WAYLAND_SOCKET")
             .env_remove("DISPLAY")
+            .env_remove("BD_CONTROL_TOKEN")
+            .env_remove("BD_CONTROL_SOCKET")
             .env("XDG_SESSION_TYPE", "wayland")
             .env("QT_QPA_PLATFORM", "wayland")
             .env("GDK_BACKEND", "wayland");

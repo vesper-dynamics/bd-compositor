@@ -8,6 +8,8 @@ description = "Baby Dragon nested Wayland compositor built with Smithay"
 
 [dependencies]
 smithay = { version = "=0.7.1", default-features = false, features = ["backend_winit", "desktop", "wayland_frontend"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
 wayland-client = "=0.31.15"

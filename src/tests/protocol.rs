@@ -352,6 +352,7 @@ fn announces_globals_and_configures_toplevel_and_panel() {
             let window = server.space.elements().next().cloned().unwrap();
             let rect = server.space.element_geometry(&window).unwrap();
             server.focus_window(&window);
+            crate::control::verify_mapped_window_control(&mut server, &window);
             server.minimize(&window);
             assert!(server.space.elements().next().is_none());
             server.cycle_windows();
