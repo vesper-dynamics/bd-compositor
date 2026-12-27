@@ -2,6 +2,7 @@
 //! never a login-session installer, with no automatic client launches.
 #![deny(missing_docs)]
 mod input;
+pub mod launch;
 pub mod nested;
 mod popup;
 mod protocol;

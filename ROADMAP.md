@@ -10,7 +10,8 @@ Keep small focused modules, forbid local unsafe code where possible, and run scr
 - [x] Read-only ext-foreign-toplevel-list and four virtual workspaces, switch/move, Alt+Tab. Private state tests pass.
 - [ ] Shell control/workspace protocol and taskbar integration.
 - [x] Nested close/fullscreen/snap/maximize/minimize/workspace shortcuts implemented.
-- [ ] Super/Space launcher toggle, Super+Enter terminal and cursor theme support. Launch only via deliberately configured actions.
+- [x] Opt-in Super+Space launcher and Super+Enter terminal with literal configured argv; named host-theme cursor and client surface rendering.
+- [ ] Live nested shortcut and cursor behavior verification; direct hardware xcursor theme backend.
 
 ## 2. Desktop shell
 

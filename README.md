@@ -29,8 +29,16 @@ The compositor prints its private Wayland socket name. From another terminal, ru
 - Alt+Tab: cycle current workspace's windows, including minimized windows.
 - Super+1–4: switch workspace; Super+Shift+1–4: move focused window.
 
-These keys belong only to the nested seat; the host compositor may intercept them. No launch shortcut is enabled yet.
+These keys belong only to the nested seat; the host compositor may intercept them. Optional program configuration enables Super+Space (launcher toggle with a clean close request to a direct child) and Super+Enter (terminal):
 
-This is a compositor foundation, not an installable desktop session yet. Physical rendering, client resize behavior, real menu/grab interaction and client interoperability need manual nested smoke tests. Shell control/workspace protocols, launcher/terminal shortcuts, cursor rendering, multi-output, session locking, DRM/KMS, and hardware input remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
+```sh
+cargo run --locked -- --nested \
+  --launcher-program /absolute/path/to/bd-desktop --launcher-arg --launcher \
+  --terminal-program foot
+```
+
+Programs are literal argv, started only on the deliberate shortcut. The child receives the nested Wayland display and no X11 DISPLAY; application behavior outside the compositor is still its own. No launch shortcuts are enabled by default. Named cursors use the host window's cursor theme; client cursor images are rendered with their hotspots inside the nested scene. No host cursor setting is changed.
+
+This is a compositor foundation, not an installable desktop session yet. Physical rendering, client resize behavior, real menu/grab interaction and client interoperability need manual nested smoke tests. Shell control/workspace protocols, real shortcut/cursor tests, multi-output, session locking, DRM/KMS, and hardware input remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
 
 MIT; Smithay attribution is in docs/SMITHAY-LICENSE.txt.

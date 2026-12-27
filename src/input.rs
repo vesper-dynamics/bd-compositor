@@ -57,6 +57,7 @@ enum Shortcut {
     Maximize,
     Minimize,
     Workspace(usize, bool),
+    Launch(crate::launch::LaunchKind),
 }
 
 struct Hit {
@@ -266,6 +267,20 @@ impl Server {
                                 handle.modified_sym().raw(),
                             ) {
                                 (true, false, false, keysyms::KEY_q) => Some(Shortcut::Close),
+                                (true, false, false, keysyms::KEY_space)
+                                    if server
+                                        .launch_config
+                                        .enabled(crate::launch::LaunchKind::Launcher) =>
+                                {
+                                    Some(Shortcut::Launch(crate::launch::LaunchKind::Launcher))
+                                }
+                                (true, false, false, keysyms::KEY_Return)
+                                    if server
+                                        .launch_config
+                                        .enabled(crate::launch::LaunchKind::Terminal) =>
+                                {
+                                    Some(Shortcut::Launch(crate::launch::LaunchKind::Terminal))
+                                }
                                 (true, false, false, keysyms::KEY_f) => Some(Shortcut::Fullscreen),
                                 (false, true, false, keysyms::KEY_Tab) => Some(Shortcut::Cycle),
                                 (true, false, false, keysyms::KEY_Left) => Some(Shortcut::SnapLeft),
@@ -289,7 +304,9 @@ impl Server {
                     self.note_input(serial, focus);
                 }
                 if let Some(action) = result.flatten() {
-                    if let Shortcut::Workspace(index, moving) = action {
+                    if let Shortcut::Launch(kind) = action {
+                        self.pending_launch = Some(kind);
+                    } else if let Shortcut::Workspace(index, moving) = action {
                         if moving {
                             self.move_focused_to_workspace(index);
                         } else {
@@ -315,7 +332,7 @@ impl Server {
                             Shortcut::SnapRight => self.place(&window, Placement::Right),
                             Shortcut::Maximize => self.place(&window, Placement::Maximized),
                             Shortcut::Minimize => self.minimize(&window),
-                            Shortcut::Cycle | Shortcut::Workspace(_, _) => {}
+                            Shortcut::Cycle | Shortcut::Workspace(_, _) | Shortcut::Launch(_) => {}
                         }
                     }
                 }

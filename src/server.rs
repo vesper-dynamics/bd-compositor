@@ -44,6 +44,9 @@ pub struct Server {
     pub(crate) input_authority: Option<crate::popup::InputAuthority>,
     pub(crate) popup_grab: Option<smithay::desktop::PopupGrab<Self>>,
     pub(crate) toplevels: smithay::wayland::foreign_toplevel_list::ForeignToplevelListState,
+    pub(crate) cursor: smithay::input::pointer::CursorImageStatus,
+    pub(crate) launch_config: crate::launch::LaunchConfig,
+    pub(crate) pending_launch: Option<crate::launch::LaunchKind>,
     pub(crate) workspace: usize,
     pub(crate) workspace_focus: [Option<Window>; 4],
 }
@@ -108,6 +111,9 @@ impl Server {
             toplevels: smithay::wayland::foreign_toplevel_list::ForeignToplevelListState::new::<Self>(
                 &display.handle(),
             ),
+            cursor: smithay::input::pointer::CursorImageStatus::default_named(),
+            launch_config: Default::default(),
+            pending_launch: None,
             workspace: 0,
             workspace_focus: Default::default(),
         };

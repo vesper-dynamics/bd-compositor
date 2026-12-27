@@ -11,3 +11,5 @@
 - `src/tests/protocol.rs`: headless real-client negotiation and state-machine verification.
 
 Future sessions require a separate explicit backend and output/session policy. Keep them out of the nested startup path. A desktop shell may present compact functional views derived from authorized application events; no screenshots or global keystroke logging are necessary. Context history, switching and merging belong to bd-collaboration, and relevance/compaction belongs to bd-context.
+
+`launch.rs`: explicit program configuration, in-session shortcut requests and child reaping. No default command, shell invocation or global environment change. Nested rendering uses host named cursors or a client cursor buffer with its hotspot.

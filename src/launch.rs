@@ -1,0 +1,167 @@
+//! Explicit nested-session launch configuration and child lifecycle. Never
+//! launch at startup, install a session, invoke a shell or alter global env.
+use crate::server::Server;
+use smithay::reexports::wayland_server::Resource;
+use std::{
+    ffi::OsStr,
+    process::{Child, Command},
+};
+
+/// Literal executable and argument vector configured by the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    executable: String,
+    args: Vec<String>,
+}
+
+/// Optional shortcuts. Unconfigured actions never intercept a keystroke.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct LaunchConfig {
+    launcher: Option<Program>,
+    terminal: Option<Program>,
+}
+impl LaunchConfig {
+    /// Parse only the documented explicit flags; program arguments are literal.
+    pub fn parse(args: &[String]) -> Result<Self, &'static str> {
+        let mut config = Self::default();
+        let (pairs, remainder) = args.as_chunks::<2>();
+        for pair in pairs {
+            let value = pair[1].clone();
+            if value.is_empty() {
+                return Err("empty launch argument");
+            }
+            match pair[0].as_str() {
+                "--launcher-program" if config.launcher.is_none() => {
+                    config.launcher = Some(Program {
+                        executable: value,
+                        args: vec![],
+                    })
+                }
+                "--terminal-program" if config.terminal.is_none() => {
+                    config.terminal = Some(Program {
+                        executable: value,
+                        args: vec![],
+                    })
+                }
+                "--launcher-arg" => config
+                    .launcher
+                    .as_mut()
+                    .ok_or("configure launcher program first")?
+                    .args
+                    .push(value),
+                "--terminal-arg" => config
+                    .terminal
+                    .as_mut()
+                    .ok_or("configure terminal program first")?
+                    .args
+                    .push(value),
+                _ => return Err("unknown or duplicate launch option"),
+            }
+        }
+        if !remainder.is_empty() {
+            return Err("missing launch option value");
+        }
+        Ok(config)
+    }
+    pub(crate) fn enabled(&self, kind: LaunchKind) -> bool {
+        self.program(kind).is_some()
+    }
+    fn program(&self, kind: LaunchKind) -> Option<&Program> {
+        match kind {
+            LaunchKind::Launcher => self.launcher.as_ref(),
+            LaunchKind::Terminal => self.terminal.as_ref(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LaunchKind {
+    Launcher,
+    Terminal,
+}
+
+#[derive(Default)]
+pub(crate) struct Children {
+    launcher: Option<Child>,
+    terminals: Vec<Child>,
+}
+impl Children {
+    pub(crate) fn reap(&mut self) {
+        if let Some(child) = self.launcher.as_mut()
+            && !matches!(child.try_wait(), Ok(None))
+        {
+            self.launcher = None;
+        }
+        self.terminals
+            .retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+    }
+    pub(crate) fn handle(&mut self, server: &mut Server, display: &OsStr, kind: LaunchKind) {
+        self.reap();
+        if kind == LaunchKind::Launcher
+            && let Some(child) = self.launcher.as_ref()
+        {
+            // Only request close from a mapped surface owned by the child we
+            // actually spawned, not an app with a matching untrusted title/ID.
+            // This is a convenience within a private nested session, not a
+            // privilege/authentication boundary.
+            if let Some(window) = server.windows.iter().find(|entry| {
+                entry.handle.is_some()
+                    && entry
+                        .window
+                        .toplevel()
+                        .and_then(|top| top.wl_surface().client())
+                        .and_then(|client| client.get_credentials(&server.dh).ok())
+                        .is_some_and(|credentials| {
+                            u32::try_from(credentials.pid).ok() == Some(child.id())
+                        })
+            }) && let Some(top) = window.window.toplevel()
+            {
+                top.send_close();
+            }
+            return;
+        }
+        if self.terminals.len() >= 16 {
+            return;
+        }
+        let Some(program) = server.launch_config.program(kind) else {
+            return;
+        };
+        let mut command = Command::new(&program.executable);
+        command
+            .args(&program.args)
+            .env("WAYLAND_DISPLAY", display)
+            .env_remove("WAYLAND_SOCKET")
+            .env_remove("DISPLAY")
+            .env("XDG_SESSION_TYPE", "wayland")
+            .env("QT_QPA_PLATFORM", "wayland")
+            .env("GDK_BACKEND", "wayland");
+        match command.spawn() {
+            Ok(child) => match kind {
+                LaunchKind::Launcher => self.launcher = Some(child),
+                LaunchKind::Terminal => self.terminals.push(child),
+            },
+            Err(error) => eprintln!("Nested shortcut launch failed: {error}"),
+        }
+    }
+}
+
+#[test]
+fn literal_config_and_default_disabled() {
+    assert!(!LaunchConfig::default().enabled(LaunchKind::Launcher));
+    let args = [
+        "--launcher-program",
+        "bd-desktop",
+        "--launcher-arg",
+        "--launcher",
+        "--terminal-program",
+        "foot",
+        "--terminal-arg",
+        "a b; literal",
+    ]
+    .map(String::from);
+    let config = LaunchConfig::parse(&args).unwrap();
+    assert_eq!(config.launcher.unwrap().args, ["--launcher"]);
+    assert_eq!(config.terminal.unwrap().args, ["a b; literal"]);
+    assert!(LaunchConfig::parse(&["--launcher-arg".into(), "x".into()]).is_err());
+    assert!(LaunchConfig::parse(&["--terminal-program".into()]).is_err());
+}

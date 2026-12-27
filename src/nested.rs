@@ -1,26 +1,38 @@
 //! Winit nested host. No automatic process spawning, DRM, desktop replacement,
 //! or global environment mutation. Smithay MIT example API pattern adapted.
-use crate::server::Server;
+use crate::{
+    launch::{Children, LaunchConfig},
+    server::Server,
+};
 use smithay::{
     backend::{
         renderer::{
-            Color32F, Frame, Renderer, element::AsRenderElements, gles::GlesRenderer,
+            Color32F, Frame, Renderer,
+            element::{AsRenderElements, Kind, surface::render_elements_from_surface_tree},
+            gles::GlesRenderer,
             utils::draw_render_elements,
         },
         winit::{self, WinitEvent},
     },
     desktop::layer_map_for_output,
+    input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     reexports::{
         wayland_server::ListeningSocket,
         winit::{dpi::LogicalSize, platform::pump_events::PumpStatus, window::WindowAttributes},
     },
-    utils::{Rectangle, Transform},
+    utils::{IsAlive, Rectangle, Transform},
+    wayland::compositor::with_states,
 };
 use std::time::{Duration, Instant};
 
 /// Run a nested Wayland compositor in its own ordinary host window and socket.
 /// Clients must be launched explicitly with the printed WAYLAND_DISPLAY.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    run_with(LaunchConfig::default())
+}
+
+/// Run the nested backend with explicitly configured shortcut programs.
+pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> {
     let (mut backend, mut events) = winit::init_from_attributes::<GlesRenderer>(
         WindowAttributes::default()
             .with_title("Baby Dragon nested compositor")
@@ -29,6 +41,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let initial = backend.window_size();
     let (mut display, mut server) = Server::new(initial.w, initial.h)?;
     server.enable_dmabuf(backend.renderer());
+    server.launch_config = config;
     let listener = ListeningSocket::bind_auto("bd-dragon", 1..32)?;
     println!(
         "Nested compositor ready. WAYLAND_DISPLAY={}",
@@ -39,6 +52,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!("No clients are started automatically. Close this host window to stop.");
     let start = Instant::now();
+    let mut children = Children::default();
+    let mut last_cursor = None;
     loop {
         let size = backend.window_size();
         if matches!(
@@ -57,12 +72,36 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         display.dispatch_clients(&mut server)?;
         server.validate_imports(backend.renderer());
         server.refresh();
+        children.reap();
+        if let Some(kind) = server.pending_launch.take()
+            && let Some(socket) = listener.socket_name()
+        {
+            children.handle(&mut server, socket, kind);
+        }
+        let cursor = match &server.cursor {
+            CursorImageStatus::Surface(surface) if !surface.alive() => {
+                CursorImageStatus::default_named()
+            }
+            status => status.clone(),
+        };
+        if last_cursor.as_ref() != Some(&cursor) {
+            match &cursor {
+                CursorImageStatus::Named(icon) => {
+                    backend.window().set_cursor(*icon);
+                    backend.window().set_cursor_visible(true);
+                }
+                CursorImageStatus::Hidden | CursorImageStatus::Surface(_) => {
+                    backend.window().set_cursor_visible(false)
+                }
+            }
+            last_cursor = Some(cursor.clone());
+        }
         let size = backend.window_size();
         if size.w > 0 && size.h > 0 {
             let damage = Rectangle::from_size(size);
             {
                 let (renderer, mut framebuffer) = backend.bind()?;
-                let elements = if let Some(window) = server.fullscreen_window() {
+                let mut elements = if let Some(window) = server.fullscreen_window() {
                     let origin = server.space.element_location(&window).unwrap_or_default()
                         - window.geometry().loc;
                     window.render_elements(
@@ -76,6 +115,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         .space
                         .render_elements_for_output(renderer, &server.output, 1.0)?
                 };
+                if let CursorImageStatus::Surface(surface) = &cursor
+                    && let Some(pointer) = server.seat.get_pointer()
+                {
+                    let hotspot = with_states(surface, |states| {
+                        states
+                            .data_map
+                            .get::<CursorImageSurfaceData>()
+                            .map(|data| data.lock().unwrap().hotspot)
+                            .unwrap_or_default()
+                    });
+                    let location = (pointer.current_location() - hotspot.to_f64())
+                        .to_physical_precise_round(1.0);
+                    let cursor_elements = render_elements_from_surface_tree(
+                        renderer,
+                        surface,
+                        location,
+                        1.0,
+                        1.0,
+                        Kind::Cursor,
+                    );
+                    elements.splice(0..0, cursor_elements);
+                }
                 let mut frame = renderer.render(&mut framebuffer, size, Transform::Flipped180)?;
                 frame.clear(Color32F::new(0.07, 0.06, 0.09, 1.0), &[damage])?;
                 draw_render_elements(&mut frame, 1.0, &elements, &[damage])?;

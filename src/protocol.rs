@@ -292,7 +292,9 @@ impl SeatHandler for Server {
                 .and_then(Resource::client),
         );
     }
-    fn cursor_image(&mut self, _: &Seat<Self>, _: smithay::input::pointer::CursorImageStatus) {}
+    fn cursor_image(&mut self, _: &Seat<Self>, status: smithay::input::pointer::CursorImageStatus) {
+        self.cursor = status;
+    }
 }
 impl SelectionHandler for Server {
     type SelectionUserData = ();
