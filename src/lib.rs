@@ -3,5 +3,13 @@
 #![deny(missing_docs)]
 mod input;
 pub mod nested;
+mod popup;
 mod protocol;
 pub mod server;
+mod toplevels;
+mod window_state;
+mod workspaces;
+
+#[cfg(test)]
+#[path = "tests/protocol.rs"]
+mod protocol_test;

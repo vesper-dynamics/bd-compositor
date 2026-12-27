@@ -3,7 +3,10 @@
 use crate::server::Server;
 use smithay::{
     backend::{
-        renderer::{Color32F, Frame, Renderer, gles::GlesRenderer, utils::draw_render_elements},
+        renderer::{
+            Color32F, Frame, Renderer, element::AsRenderElements, gles::GlesRenderer,
+            utils::draw_render_elements,
+        },
         winit::{self, WinitEvent},
     },
     desktop::layer_map_for_output,
@@ -59,10 +62,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let damage = Rectangle::from_size(size);
             {
                 let (renderer, mut framebuffer) = backend.bind()?;
-                let elements =
+                let elements = if let Some(window) = server.fullscreen_window() {
+                    let origin = server.space.element_location(&window).unwrap_or_default()
+                        - window.geometry().loc;
+                    window.render_elements(
+                        renderer,
+                        origin.to_physical_precise_round(1.0),
+                        1.0.into(),
+                        1.0,
+                    )
+                } else {
                     server
                         .space
-                        .render_elements_for_output(renderer, &server.output, 1.0)?;
+                        .render_elements_for_output(renderer, &server.output, 1.0)?
+                };
                 let mut frame = renderer.render(&mut framebuffer, size, Transform::Flipped180)?;
                 frame.clear(Color32F::new(0.07, 0.06, 0.09, 1.0), &[damage])?;
                 draw_render_elements(&mut frame, 1.0, &elements, &[damage])?;

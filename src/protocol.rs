@@ -1,7 +1,10 @@
 //! Smithay protocol delegation, derived from the API pattern in Smithay's MIT
 //! minimal example (see docs/SMITHAY-LICENSE.txt). Window placement, layer
 //! arrangement and explicit focus policy belong to Baby Dragon.
-use crate::server::{ClientState, Server};
+use crate::{
+    server::{ClientState, Server},
+    window_state::Placement,
+};
 use smithay::{
     backend::{allocator::dmabuf::Dmabuf, renderer::utils::on_commit_buffer_handler},
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_layer_shell,
@@ -63,6 +66,7 @@ impl CompositorHandler for Server {
             }
             if let Some(window) = self.window_for(&root) {
                 window.on_commit();
+                self.update_toplevel(&window);
                 if let Some(top) = window.toplevel()
                     && !top.is_initial_configure_sent()
                 {
@@ -70,6 +74,7 @@ impl CompositorHandler for Server {
                 }
             }
         }
+        let mut layer_changed = false;
         {
             let mut map = layer_map_for_output(&self.output);
             let layer = map
@@ -77,12 +82,16 @@ impl CompositorHandler for Server {
                 .cloned();
             if let Some(layer) = layer {
                 map.arrange();
+                layer_changed = true;
                 // LayerMap deliberately does not send initial configure until
                 // after the client has committed its requested anchors/size.
                 if layer.wl_surface() == surface {
                     let _ = layer.layer_surface().send_pending_configure();
                 }
             }
+        }
+        if layer_changed {
+            self.reflow_windows();
         }
         for popup in self.xdg.popup_surfaces() {
             if popup.wl_surface() == surface && !popup.is_initial_configure_sent() {
@@ -101,16 +110,14 @@ impl XdgShellHandler for Server {
         self.sequence = self.sequence.wrapping_add(1);
         let pos = (zone.loc.x + offset, zone.loc.y + offset);
         let window = Window::new_wayland_window(surface);
-        self.space.map_element(window, pos, false);
+        self.register_window(window, pos.into());
     }
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
-        surface.with_pending_state(|pending| pending.geometry = positioner.get_geometry());
+        self.position_popup(&surface, positioner);
         let _ = self.popups.track_popup(PopupKind::Xdg(surface));
     }
-    fn grab(&mut self, surface: PopupSurface, _: wl_seat::WlSeat, _: Serial) {
-        // Full validated popup grabs are a later protocol milestone.
-        // Dismiss rather than claiming an unsupported grab.
-        surface.send_popup_done();
+    fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
+        self.request_popup_grab(surface, &seat, serial);
     }
     fn reposition_request(
         &mut self,
@@ -118,65 +125,95 @@ impl XdgShellHandler for Server {
         positioner: PositionerState,
         token: u32,
     ) {
-        surface.with_pending_state(|pending| pending.geometry = positioner.get_geometry());
+        self.position_popup(&surface, positioner);
         surface.send_repositioned(token);
     }
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
-        let Some(requesting_seat) = Seat::<Self>::from_resource(&seat) else {
-            return;
-        };
-        if requesting_seat != self.seat {
-            return;
-        }
-        let Some(pointer) = self.seat.get_pointer() else {
-            return;
-        };
-        if !pointer.has_grab(serial) {
-            return;
-        }
-        let Some(start) = pointer.grab_start_data() else {
-            return;
-        };
-        let Some((mut root, _)) = start.focus else {
-            return;
-        };
-        while let Some(parent) = get_parent(&root) {
-            root = parent;
-        }
-        if &root != surface.wl_surface() {
-            return;
-        }
-        if let Some(window) = self.window_for(&root)
-            && let Some(origin) = self.space.element_location(&window)
-        {
-            self.drag = Some(crate::input::MoveDrag {
+        if let Some((window, start, rect)) = self.valid_drag(&surface, &seat, serial) {
+            self.drag = Some(crate::input::Drag::Move {
                 window,
-                start: start.location,
-                origin,
+                start,
+                origin: rect.loc,
+            });
+        }
+    }
+    fn resize_request(
+        &mut self,
+        surface: ToplevelSurface,
+        seat: wl_seat::WlSeat,
+        serial: Serial,
+        edges: xdg_toplevel::ResizeEdge,
+    ) {
+        use xdg_toplevel::ResizeEdge::*;
+        let flags = match edges {
+            Top => (false, false, true, false),
+            Bottom => (false, false, false, true),
+            Left => (true, false, false, false),
+            Right => (false, true, false, false),
+            TopLeft => (true, false, true, false),
+            TopRight => (false, true, true, false),
+            BottomLeft => (true, false, false, true),
+            BottomRight => (false, true, false, true),
+            _ => return,
+        };
+        if let Some((window, start, rect)) = self.valid_drag(&surface, &seat, serial) {
+            if rect.size.w <= 0 || rect.size.h <= 0 {
+                return;
+            }
+            surface.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Resizing);
+            });
+            surface.send_pending_configure();
+            self.drag = Some(crate::input::Drag::Resize {
+                window,
+                start,
+                rect,
+                edges: flags,
             });
         }
     }
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        let zone = layer_map_for_output(&self.output).non_exclusive_zone();
         if let Some(window) = self.window_for(surface.wl_surface()) {
-            self.space.map_element(window, zone.loc, false);
+            self.place(&window, Placement::Maximized);
         }
-        surface.with_pending_state(|state| {
-            state.size = Some(zone.size);
-            state.states.set(xdg_toplevel::State::Maximized);
-        });
-        surface.send_configure();
     }
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        surface.with_pending_state(|state| {
-            state.size = None;
-            state.states.unset(xdg_toplevel::State::Maximized);
-        });
-        surface.send_configure();
+        if let Some(window) = self.window_for(surface.wl_surface())
+            && self.placement(&window) == Some(Placement::Maximized)
+        {
+            self.place(&window, Placement::Floating);
+        }
+    }
+    fn fullscreen_request(
+        &mut self,
+        surface: ToplevelSurface,
+        _output: Option<wl_output::WlOutput>,
+    ) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.place(&window, Placement::Fullscreen);
+        }
+    }
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.leave_fullscreen(&window);
+        }
+    }
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.minimize(&window);
+        }
+    }
+    fn title_changed(&mut self, surface: ToplevelSurface) {
+        self.update_toplevel_metadata(&surface);
+    }
+    fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        self.update_toplevel_metadata(&surface);
     }
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         if let Some(window) = self.window_for(surface.wl_surface()) {
             self.space.unmap_elem(&window);
+            self.clear_focus_if_hidden(&window);
+            self.windows.retain(|entry| entry.window != window);
         }
     }
 }
@@ -203,6 +240,8 @@ impl WlrLayerShellHandler for Server {
         if let Some(layer) = layer {
             map.unmap_layer(&layer);
         }
+        drop(map);
+        self.reflow_windows();
     }
     fn new_popup(&mut self, _: LayerSurface, popup: PopupSurface) {
         let _ = self.popups.track_popup(PopupKind::Xdg(popup));
@@ -234,6 +273,17 @@ impl SeatHandler for Server {
         &mut self.seats
     }
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+        let root = focused.map(|surface| self.root_surface(surface));
+        for window in &self.windows {
+            if let Some(top) = window.window.toplevel() {
+                window
+                    .window
+                    .set_activated(root.as_ref() == Some(top.wl_surface()));
+                if top.is_initial_configure_sent() {
+                    top.send_pending_configure();
+                }
+            }
+        }
         set_data_device_focus(
             &self.dh,
             seat,

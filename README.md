@@ -16,9 +16,21 @@ The compositor prints its private Wayland socket name. From another terminal, ru
 
 - Nested Smithay/winit output, software shared-memory buffers, and validated DMA-BUF imports when the renderer exposes formats.
 - XDG toplevels and popups, WLR layer shell, output and seat globals, clipboard/data-device protocol.
-- Keyboard and pointer routing, explicit click focus, basic maximize and validated toplevel moves.
-- An integration test creates a real toplevel and a 1280×44 layer-shell panel without touching the host display.
+- Keyboard and pointer routing, explicit click focus, validated move/resize requests, maximize/restore, fullscreen, snap, minimize/restore and four virtual workspaces.
+- XDG popup position constraints and Smithay popup grabs authorized by a fresh matching seat event.
+- Read-only ext-foreign-toplevel-list-v1: mapped window titles and application IDs for clients on the private nested display. The protocol does not supply window control.
+- A private real-client test verifies SHM mapping, foreign-toplevel updates, panel geometry, maximize/fullscreen/restore, minimize, workspace moves, and valid/invalid popup serials.
 
-This is a compositor foundation, not an installable desktop session yet. Physical rendering and client interoperability need manual nested smoke tests. Popup grabs, client resize, fullscreen policy, multi-output, session locking, DRM/KMS, and hardware input remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
+### Nested shortcuts
+
+- Super+Q: request clean close of focused application.
+- Super+F: toggle fullscreen; panel and other surfaces are hidden while focused fullscreen is shown.
+- Super+Left/Right: snap; Super+Up: maximize; Super+Down: minimize.
+- Alt+Tab: cycle current workspace's windows, including minimized windows.
+- Super+1–4: switch workspace; Super+Shift+1–4: move focused window.
+
+These keys belong only to the nested seat; the host compositor may intercept them. No launch shortcut is enabled yet.
+
+This is a compositor foundation, not an installable desktop session yet. Physical rendering, client resize behavior, real menu/grab interaction and client interoperability need manual nested smoke tests. Shell control/workspace protocols, launcher/terminal shortcuts, cursor rendering, multi-output, session locking, DRM/KMS, and hardware input remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
 
 MIT; Smithay attribution is in docs/SMITHAY-LICENSE.txt.

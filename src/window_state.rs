@@ -1,0 +1,309 @@
+//! Window placement policy, separate from Wayland request validation and rendering.
+use crate::server::Server;
+use smithay::{
+    desktop::{Window, layer_map_for_output},
+    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State,
+    utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Placement {
+    Floating,
+    Maximized,
+    Fullscreen,
+    Left,
+    Right,
+}
+
+pub(crate) struct ManagedWindow {
+    pub window: Window,
+    pub placement: Placement,
+    pub floating: Rectangle<i32, Logical>,
+    pub before_fullscreen: Placement,
+    pub minimized: bool,
+    pub workspace: usize,
+    pub handle: Option<smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle>,
+}
+
+impl Server {
+    pub(crate) fn register_window(&mut self, window: Window, origin: Point<i32, Logical>) {
+        self.windows.push(ManagedWindow {
+            window: window.clone(),
+            placement: Placement::Floating,
+            floating: Rectangle::new(origin, (0, 0).into()),
+            before_fullscreen: Placement::Floating,
+            minimized: false,
+            workspace: self.workspace,
+            handle: None,
+        });
+    }
+    pub(crate) fn placement(&self, window: &Window) -> Option<Placement> {
+        self.windows
+            .iter()
+            .find(|entry| &entry.window == window)
+            .map(|entry| entry.placement)
+    }
+    pub(crate) fn remember_floating(&mut self, window: &Window) {
+        if let Some(rect) = self.space.element_geometry(window)
+            && let Some(entry) = self
+                .windows
+                .iter_mut()
+                .find(|entry| &entry.window == window)
+            && entry.placement == Placement::Floating
+        {
+            entry.floating = rect;
+        }
+    }
+    pub(crate) fn place(&mut self, window: &Window, next: Placement) {
+        self.remember_floating(window);
+        let stacking: Vec<_> = self.space.elements().cloned().collect();
+        let Some(entry) = self
+            .windows
+            .iter_mut()
+            .find(|entry| &entry.window == window)
+        else {
+            return;
+        };
+        if next == Placement::Fullscreen && entry.placement != Placement::Fullscreen {
+            entry.before_fullscreen = entry.placement;
+        }
+        entry.placement = next;
+        let work = layer_map_for_output(&self.output).non_exclusive_zone();
+        let output = self.space.output_geometry(&self.output).unwrap_or(work);
+        let rect = match next {
+            Placement::Floating => entry.floating,
+            Placement::Fullscreen => output,
+            Placement::Maximized => work,
+            Placement::Left | Placement::Right => {
+                let half = (work.size.w / 2).max(1);
+                if next == Placement::Left {
+                    Rectangle::new(work.loc, (half, work.size.h).into())
+                } else {
+                    Rectangle::new(
+                        (work.loc.x + half, work.loc.y).into(),
+                        ((work.size.w - half).max(1), work.size.h).into(),
+                    )
+                }
+            }
+        };
+        if entry.handle.is_some() && !entry.minimized && entry.workspace == self.workspace {
+            self.space.map_element(window.clone(), rect.loc, false);
+            for previous in stacking {
+                self.space.raise_element(&previous, false);
+            }
+        }
+        if let Some(top) = window.toplevel() {
+            top.with_pending_state(|state| {
+                for flag in [
+                    State::Maximized,
+                    State::Fullscreen,
+                    State::TiledLeft,
+                    State::TiledRight,
+                    State::TiledTop,
+                    State::TiledBottom,
+                    State::Resizing,
+                ] {
+                    state.states.unset(flag);
+                }
+                state.fullscreen_output = None;
+                match next {
+                    Placement::Fullscreen => {
+                        state.states.set(State::Fullscreen);
+                    }
+                    Placement::Maximized => {
+                        state.states.set(State::Maximized);
+                    }
+                    Placement::Left => {
+                        for flag in [State::TiledLeft, State::TiledTop, State::TiledBottom] {
+                            state.states.set(flag);
+                        }
+                    }
+                    Placement::Right => {
+                        for flag in [State::TiledRight, State::TiledTop, State::TiledBottom] {
+                            state.states.set(flag);
+                        }
+                    }
+                    Placement::Floating => {}
+                }
+                state.size = (rect.size.w > 0 && rect.size.h > 0).then_some(rect.size);
+            });
+            if top.is_initial_configure_sent() {
+                top.send_pending_configure();
+            }
+        }
+    }
+    pub(crate) fn leave_fullscreen(&mut self, window: &Window) {
+        if let Some(entry) = self
+            .windows
+            .iter()
+            .find(|entry| &entry.window == window && entry.placement == Placement::Fullscreen)
+        {
+            self.place(window, entry.before_fullscreen);
+        }
+    }
+    pub(crate) fn reflow_windows(&mut self) {
+        let order: Vec<_> = self.space.elements().cloned().collect();
+        let layouts: Vec<_> = self
+            .windows
+            .iter()
+            .filter(|entry| {
+                entry.workspace == self.workspace
+                    && !entry.minimized
+                    && entry.placement != Placement::Floating
+            })
+            .map(|entry| (entry.window.clone(), entry.placement))
+            .collect();
+        for (window, placement) in layouts {
+            self.place(&window, placement);
+        }
+        for window in order {
+            self.space.raise_element(&window, false);
+        }
+    }
+    pub(crate) fn fullscreen_window(&self) -> Option<Window> {
+        let window = self
+            .focused_window()
+            .or_else(|| self.space.elements().last().cloned())?;
+        (self.placement(&window) == Some(Placement::Fullscreen)
+            && self.space.element_location(&window).is_some())
+        .then_some(window)
+    }
+    pub(crate) fn focused_window(&self) -> Option<Window> {
+        let surface = self.seat.get_keyboard()?.current_focus()?;
+        self.window_for(&self.root_surface(&surface))
+    }
+    pub(crate) fn focus_window(&mut self, window: &Window) {
+        if let Some(entry) = self
+            .windows
+            .iter_mut()
+            .find(|entry| &entry.window == window)
+            && entry.minimized
+            && entry.handle.is_some()
+            && entry.workspace == self.workspace
+        {
+            entry.minimized = false;
+            self.space
+                .map_element(window.clone(), entry.floating.loc, false);
+            let placement = entry.placement;
+            self.place(window, placement);
+        }
+        if self.space.element_location(window).is_none() {
+            return;
+        }
+        self.space.raise_element(window, true);
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            keyboard.set_focus(
+                self,
+                window.toplevel().map(|top| top.wl_surface().clone()),
+                SERIAL_COUNTER.next_serial(),
+            );
+        }
+    }
+    pub(crate) fn minimize(&mut self, window: &Window) {
+        self.remember_floating(window);
+        if let Some(entry) = self
+            .windows
+            .iter_mut()
+            .find(|entry| &entry.window == window)
+        {
+            entry.minimized = true;
+            self.space.unmap_elem(window);
+        }
+        if self.focused_window().as_ref() == Some(window) {
+            if let Some(next) = self.space.elements().last().cloned() {
+                self.focus_window(&next);
+            } else if let Some(keyboard) = self.seat.get_keyboard() {
+                keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
+            }
+        }
+    }
+    pub(crate) fn cycle_windows(&mut self) {
+        let visible: Vec<_> = self
+            .windows
+            .iter()
+            .filter(|entry| {
+                entry.handle.is_some() && entry.workspace == self.workspace && entry.window.alive()
+            })
+            .map(|entry| entry.window.clone())
+            .collect();
+        let index = self
+            .focused_window()
+            .and_then(|focused| visible.iter().position(|window| *window == focused));
+        if let Some(window) = visible.get(index.map_or(0, |i| (i + 1) % visible.len())) {
+            self.focus_window(window);
+        }
+    }
+}
+
+/// Calculate a resize in anchored logical coordinates. The opposite edge stays fixed.
+pub(crate) fn resize_rect(
+    start: Rectangle<i32, Logical>,
+    delta: Point<i32, Logical>,
+    edges: (bool, bool, bool, bool),
+    min: Size<i32, Logical>,
+    max: Size<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    let (left, right, top, bottom) = edges;
+    let size = |initial: i32, change: i32, low: i32, high: i32| {
+        let low = low.clamp(1, 32768);
+        let high = if high <= 0 {
+            32768
+        } else {
+            high.clamp(low, 32768)
+        };
+        initial.saturating_add(change).clamp(low, high)
+    };
+    let w = size(
+        start.size.w,
+        if left {
+            delta.x.saturating_neg()
+        } else if right {
+            delta.x
+        } else {
+            0
+        },
+        min.w,
+        max.w,
+    );
+    let h = size(
+        start.size.h,
+        if top {
+            delta.y.saturating_neg()
+        } else if bottom {
+            delta.y
+        } else {
+            0
+        },
+        min.h,
+        max.h,
+    );
+    Rectangle::new(
+        (
+            if left {
+                start.loc.x.saturating_add(start.size.w - w)
+            } else {
+                start.loc.x
+            },
+            if top {
+                start.loc.y.saturating_add(start.size.h - h)
+            } else {
+                start.loc.y
+            },
+        )
+            .into(),
+        (w, h).into(),
+    )
+}
+
+#[test]
+fn resize_respects_opposite_corner_and_constraints() {
+    let start = Rectangle::new((100, 100).into(), (400, 300).into());
+    let rect = resize_rect(
+        start,
+        (350, -100).into(),
+        (true, false, true, false),
+        (120, 80).into(),
+        (500, 350).into(),
+    );
+    assert_eq!(rect, Rectangle::new((380, 50).into(), (120, 350).into()));
+}

@@ -38,7 +38,14 @@ pub struct Server {
     pub(crate) sequence: i32,
     pub(crate) dmabuf: DmabufState,
     pub(crate) imports: Vec<(Dmabuf, ImportNotifier)>,
-    pub(crate) drag: Option<crate::input::MoveDrag>,
+    pub(crate) drag: Option<crate::input::Drag>,
+    pub(crate) windows: Vec<crate::window_state::ManagedWindow>,
+    pub(crate) intercepted: std::collections::BTreeSet<u32>,
+    pub(crate) input_authority: Option<crate::popup::InputAuthority>,
+    pub(crate) popup_grab: Option<smithay::desktop::PopupGrab<Self>>,
+    pub(crate) toplevels: smithay::wayland::foreign_toplevel_list::ForeignToplevelListState,
+    pub(crate) workspace: usize,
+    pub(crate) workspace_focus: [Option<Window>; 4],
 }
 
 impl Server {
@@ -94,6 +101,15 @@ impl Server {
             dmabuf: DmabufState::new(),
             imports: Vec::new(),
             drag: None,
+            windows: Vec::new(),
+            intercepted: Default::default(),
+            input_authority: None,
+            popup_grab: None,
+            toplevels: smithay::wayland::foreign_toplevel_list::ForeignToplevelListState::new::<Self>(
+                &display.handle(),
+            ),
+            workspace: 0,
+            workspace_focus: Default::default(),
         };
         state.resize((width, height).into());
         Ok((display, state))
@@ -124,6 +140,7 @@ impl Server {
         );
         self.output.set_preferred(mode);
         layer_map_for_output(&self.output).arrange();
+        self.reflow_windows();
     }
 
     // Advertise only formats supported by the actual nested renderer.
@@ -148,13 +165,26 @@ impl Server {
 
     pub(crate) fn refresh(&mut self) {
         self.space.refresh();
+        self.windows
+            .retain(|entry| smithay::utils::IsAlive::alive(&entry.window));
         self.popups.cleanup();
+        self.toplevels.cleanup_closed_handles();
+        for focus in &mut self.workspace_focus {
+            if focus
+                .as_ref()
+                .is_some_and(|window| !smithay::utils::IsAlive::alive(window))
+            {
+                *focus = None;
+            }
+        }
+        self.refresh_popup_grab();
         layer_map_for_output(&self.output).cleanup();
     }
 
     pub(crate) fn window_for(&self, surface: &WlSurface) -> Option<Window> {
-        self.space
-            .elements()
+        self.windows
+            .iter()
+            .map(|entry| &entry.window)
             .find(|window| {
                 window
                     .toplevel()

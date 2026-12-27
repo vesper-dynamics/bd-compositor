@@ -1,6 +1,9 @@
 //! Route nested pointer and keyboard events to the actual topmost hit surface.
 //! No global shortcuts or physical input ownership are installed.
-use crate::server::Server;
+use crate::{
+    server::Server,
+    window_state::{Placement, resize_rect},
+};
 use smithay::{
     backend::input::{
         AbsolutePositionEvent, Axis, ButtonState, Event, InputEvent, KeyboardKeyEvent,
@@ -9,18 +12,51 @@ use smithay::{
     backend::winit::WinitInput,
     desktop::{Window, WindowSurfaceType, layer_map_for_output},
     input::{
-        keyboard::FilterResult,
+        keyboard::{FilterResult, keysyms},
         pointer::{AxisFrame, ButtonEvent, MotionEvent},
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{IsAlive, Logical, Point, SERIAL_COUNTER, Size},
-    wayland::shell::wlr_layer::Layer,
+    utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Serial, Size},
+    wayland::{
+        compositor::{get_parent, with_states},
+        shell::{
+            wlr_layer::Layer,
+            xdg::{SurfaceCachedState, ToplevelSurface},
+        },
+    },
 };
 
-pub(crate) struct MoveDrag {
-    pub window: Window,
-    pub start: Point<f64, Logical>,
-    pub origin: Point<i32, Logical>,
+type DragStart = (Window, Point<f64, Logical>, Rectangle<i32, Logical>);
+
+pub(crate) enum Drag {
+    Move {
+        window: Window,
+        start: Point<f64, Logical>,
+        origin: Point<i32, Logical>,
+    },
+    Resize {
+        window: Window,
+        start: Point<f64, Logical>,
+        rect: Rectangle<i32, Logical>,
+        edges: (bool, bool, bool, bool),
+    },
+}
+impl Drag {
+    fn window(&self) -> &Window {
+        match self {
+            Self::Move { window, .. } | Self::Resize { window, .. } => window,
+        }
+    }
+}
+enum Shortcut {
+    Close,
+    Fullscreen,
+    Cycle,
+    SnapLeft,
+    SnapRight,
+    Maximize,
+    Minimize,
+    Workspace(usize, bool),
 }
 
 struct Hit {
@@ -52,7 +88,54 @@ impl Server {
         }
         None
     }
+    pub(crate) fn valid_drag(
+        &self,
+        surface: &ToplevelSurface,
+        seat: &smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
+        serial: Serial,
+    ) -> Option<DragStart> {
+        if smithay::input::Seat::<Self>::from_resource(seat)? != self.seat {
+            return None;
+        }
+        let pointer = self.seat.get_pointer()?;
+        if !pointer.has_grab(serial) {
+            return None;
+        }
+        let start = pointer.grab_start_data()?;
+        let (mut root, _) = start.focus?;
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        if &root != surface.wl_surface() {
+            return None;
+        }
+        let window = self.window_for(&root)?;
+        if self.placement(&window) != Some(Placement::Floating) {
+            return None;
+        }
+        let rect = self.space.element_geometry(&window)?;
+        Some((window, start.location, rect))
+    }
+    pub(crate) fn finish_drag(&mut self) {
+        if let Some(Drag::Resize { window, .. }) = self.drag.take()
+            && let Some(top) = window.toplevel()
+        {
+            top.with_pending_state(|state| { state.states.unset(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::Resizing); });
+            top.send_pending_configure();
+        }
+    }
     fn hit(&self, location: Point<f64, Logical>) -> Option<Hit> {
+        if let Some(window) = self.fullscreen_window() {
+            let origin = self.space.element_location(&window)? - window.geometry().loc;
+            return window
+                .surface_under(location - origin.to_f64(), WindowSurfaceType::ALL)
+                .map(|(surface, offset)| Hit {
+                    surface,
+                    origin: (origin + offset).to_f64(),
+                    keyboard: window.toplevel().map(|top| top.wl_surface().clone()),
+                    window: Some(window.clone()),
+                });
+        }
         if let Some(hit) = self.layer_hit(location, &[Layer::Overlay, Layer::Top]) {
             return Some(hit);
         }
@@ -72,21 +155,52 @@ impl Server {
     fn motion(&mut self, location: Point<f64, Logical>, time: u32) {
         let pointer = self.seat.get_pointer().expect("registered nested pointer");
         if let Some(drag) = &self.drag {
-            if pointer.is_grabbed() && drag.window.alive() {
-                let zone = layer_map_for_output(&self.output).non_exclusive_zone();
-                let delta = (location - drag.start).to_i32_round();
-                let target = drag.origin + delta;
-                let at = (
-                    target
-                        .x
-                        .clamp(zone.loc.x, zone.loc.x + zone.size.w.max(1) - 1),
-                    target
-                        .y
-                        .clamp(zone.loc.y, zone.loc.y + zone.size.h.max(1) - 1),
-                );
-                self.space.map_element(drag.window.clone(), at, true);
+            if pointer.is_grabbed() && drag.window().alive() {
+                match drag {
+                    Drag::Move {
+                        window,
+                        start,
+                        origin,
+                    } => {
+                        let zone = layer_map_for_output(&self.output).non_exclusive_zone();
+                        let target = *origin + (location - *start).to_i32_round();
+                        let at = (
+                            target
+                                .x
+                                .clamp(zone.loc.x, zone.loc.x + zone.size.w.max(1) - 1),
+                            target
+                                .y
+                                .clamp(zone.loc.y, zone.loc.y + zone.size.h.max(1) - 1),
+                        );
+                        self.space.map_element(window.clone(), at, true);
+                    }
+                    Drag::Resize {
+                        window,
+                        start,
+                        rect,
+                        edges,
+                    } => {
+                        if let Some(top) = window.toplevel() {
+                            let (min, max) = with_states(top.wl_surface(), |states| {
+                                let mut cached = states.cached_state.get::<SurfaceCachedState>();
+                                let current = cached.current();
+                                (current.min_size, current.max_size)
+                            });
+                            let target = resize_rect(
+                                *rect,
+                                (location - *start).to_i32_round(),
+                                *edges,
+                                min,
+                                max,
+                            );
+                            self.space.map_element(window.clone(), target.loc, true);
+                            top.with_pending_state(|state| state.size = Some(target.size));
+                            top.send_pending_configure();
+                        }
+                    }
+                }
             } else {
-                self.drag = None;
+                self.finish_drag();
             }
         }
         let hit = self.hit(location).map(|hit| (hit.surface, hit.origin));
@@ -108,14 +222,103 @@ impl Server {
                     .seat
                     .get_keyboard()
                     .expect("registered nested keyboard");
-                keyboard.input::<(), _>(
+                let key = event.key_code().raw();
+                let pressed = event.state() == smithay::backend::input::KeyState::Pressed;
+                let grabbed = keyboard.is_grabbed();
+                let serial = SERIAL_COUNTER.next_serial();
+                let focus = keyboard.current_focus();
+                let result = keyboard.input::<Option<Shortcut>, _>(
                     self,
                     event.key_code(),
                     event.state(),
-                    SERIAL_COUNTER.next_serial(),
+                    serial,
                     event.time_msec(),
-                    |_, _, _| FilterResult::Forward,
+                    |server, modifiers, handle| {
+                        if pressed && server.intercepted.contains(&key) {
+                            return FilterResult::Intercept(None);
+                        }
+                        if !pressed && server.intercepted.remove(&key) {
+                            return FilterResult::Intercept(None);
+                        }
+                        if grabbed || !pressed {
+                            return FilterResult::Forward;
+                        }
+                        let workspace_key = handle.raw_syms().into_iter().find_map(|sym| match sym
+                            .raw()
+                        {
+                            keysyms::KEY_1 => Some(0),
+                            keysyms::KEY_2 => Some(1),
+                            keysyms::KEY_3 => Some(2),
+                            keysyms::KEY_4 => Some(3),
+                            _ => None,
+                        });
+                        let action = if modifiers.logo
+                            && !modifiers.alt
+                            && !modifiers.ctrl
+                            && workspace_key.is_some()
+                        {
+                            workspace_key.map(|index| Shortcut::Workspace(index, modifiers.shift))
+                        } else {
+                            match (
+                                modifiers.logo,
+                                modifiers.alt,
+                                modifiers.ctrl,
+                                handle.modified_sym().raw(),
+                            ) {
+                                (true, false, false, keysyms::KEY_q) => Some(Shortcut::Close),
+                                (true, false, false, keysyms::KEY_f) => Some(Shortcut::Fullscreen),
+                                (false, true, false, keysyms::KEY_Tab) => Some(Shortcut::Cycle),
+                                (true, false, false, keysyms::KEY_Left) => Some(Shortcut::SnapLeft),
+                                (true, false, false, keysyms::KEY_Right) => {
+                                    Some(Shortcut::SnapRight)
+                                }
+                                (true, false, false, keysyms::KEY_Up) => Some(Shortcut::Maximize),
+                                (true, false, false, keysyms::KEY_Down) => Some(Shortcut::Minimize),
+                                _ => None,
+                            }
+                        };
+                        if action.is_some() {
+                            server.intercepted.insert(key);
+                            FilterResult::Intercept(action)
+                        } else {
+                            FilterResult::Forward
+                        }
+                    },
                 );
+                if pressed && result.is_none() {
+                    self.note_input(serial, focus);
+                }
+                if let Some(action) = result.flatten() {
+                    if let Shortcut::Workspace(index, moving) = action {
+                        if moving {
+                            self.move_focused_to_workspace(index);
+                        } else {
+                            self.switch_workspace(index);
+                        }
+                    } else if matches!(action, Shortcut::Cycle) {
+                        self.cycle_windows();
+                    } else if let Some(window) = self.focused_window() {
+                        match action {
+                            Shortcut::Close => {
+                                if let Some(top) = window.toplevel() {
+                                    top.send_close();
+                                }
+                            }
+                            Shortcut::Fullscreen => {
+                                if self.placement(&window) == Some(Placement::Fullscreen) {
+                                    self.leave_fullscreen(&window);
+                                } else {
+                                    self.place(&window, Placement::Fullscreen);
+                                }
+                            }
+                            Shortcut::SnapLeft => self.place(&window, Placement::Left),
+                            Shortcut::SnapRight => self.place(&window, Placement::Right),
+                            Shortcut::Maximize => self.place(&window, Placement::Maximized),
+                            Shortcut::Minimize => self.minimize(&window),
+                            Shortcut::Cycle | Shortcut::Workspace(_, _) => {}
+                        }
+                    }
+                }
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 self.motion(event.position_transformed(size), event.time_msec())
@@ -124,17 +327,20 @@ impl Server {
                 let pointer = self.seat.get_pointer().expect("registered nested pointer");
                 let serial = SERIAL_COUNTER.next_serial();
                 if event.state() == ButtonState::Pressed
+                    && !pointer.is_grabbed()
                     && let Some(hit) = self.hit(pointer.current_location())
                 {
                     if let Some(window) = hit.window {
-                        self.space.raise_element(&window, true);
-                    }
-                    if let Some(focus) = hit.keyboard {
+                        self.focus_window(&window);
+                    } else if let Some(focus) = hit.keyboard {
                         self.seat
                             .get_keyboard()
                             .expect("registered nested keyboard")
                             .set_focus(self, Some(focus), serial);
                     }
+                }
+                if event.state() == ButtonState::Pressed {
+                    self.note_input(serial, pointer.current_focus());
                 }
                 pointer.button(
                     self,
@@ -147,7 +353,7 @@ impl Server {
                 );
                 pointer.frame(self);
                 if !pointer.is_grabbed() {
-                    self.drag = None;
+                    self.finish_drag();
                 }
             }
             InputEvent::PointerAxis { event } => {
