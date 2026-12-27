@@ -56,3 +56,10 @@ cargo run --locked -- --nested \
 The compositor starts just the requested shell on its private Wayland socket and provides a separate mode-0600, randomized local control socket with a per-session bearer. The shell can ask for snapshots or explicitly activate, minimize and switch workspaces. This is cooperative same-user isolation, not a sandbox against hostile processes running as the same OS user. The ordinary Wayland client socket has only the read-only list. No control socket exists in default --nested mode.
 
 The integration map's optional `../baby-dragon/scripts/nested-smoke` uses a separate virtual KWin instance, temporary home/runtime/DBus and software rendering. It verified mapped GPUI window/panel, 44 px reservation and authorized control. It does not use your running Plasma session or test physical GPU, real pointer/keyboard/menu behavior, or DRM.
+
+For the complete nested development session use
+`../baby-dragon/scripts/nested-desktop vesper bottom`. The integration launcher
+starts its own temporary private D-Bus daemon and the cooperating shell, and
+allows explicit top/bottom placement. No service claims a host-session name
+or installs a real hardware session. Ordinary shortcut clients receive the
+nested bus address but not the private-service marker or shell credential.

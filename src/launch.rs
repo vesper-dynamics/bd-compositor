@@ -171,6 +171,7 @@ impl Children {
             .env_remove("DISPLAY")
             .env_remove("BD_CONTROL_TOKEN")
             .env_remove("BD_CONTROL_SOCKET")
+            .env_remove("BD_PRIVATE_BUS")
             .env("XDG_SESSION_TYPE", "wayland")
             .env("QT_QPA_PLATFORM", "wayland")
             .env("GDK_BACKEND", "wayland");
