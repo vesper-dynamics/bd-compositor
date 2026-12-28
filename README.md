@@ -1,6 +1,12 @@
 # bd-compositor
 
-A small Rust Wayland compositor for Baby Dragon, using Smithay. The default build runs nested in a normal host window. An optional experimental native DRM/KMS backend runs on a separate foreground Linux text VT. Neither mode installs or replaces the existing login session.
+<img align="right" src="assets/repo-mark.svg" width="96" height="96" alt="Baby Dragon compositor layer mark">
+
+**A focused Wayland compositor for Baby Dragon, built on Rust and Smithay.**
+
+The default build runs nested in a normal host window. An optional experimental native DRM/KMS backend runs on a separate foreground Linux text VT. Neither mode installs or replaces the existing login session.
+
+[Run nested](#run) · [Native hardware experiment](#experimental-native-hardware-session) · [Screenshots](#explicit-screenshots) · [Media keys](#media-keys) · [Roadmap](ROADMAP.md)
 
 ## Run
 
