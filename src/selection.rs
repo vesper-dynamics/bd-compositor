@@ -108,6 +108,16 @@ impl Server {
         }
     }
 
+    pub(crate) fn cancel_data_drag_from(&mut self, root: &WlSurface) {
+        if self
+            .data_drag
+            .as_ref()
+            .is_some_and(|drag| !drag.origin.alive() || self.root_surface(&drag.origin) == *root)
+        {
+            self.cancel_data_drag(0);
+        }
+    }
+
     pub(crate) fn cancel_data_drag(&mut self, time: u32) {
         if self.data_drag.is_none() {
             return;

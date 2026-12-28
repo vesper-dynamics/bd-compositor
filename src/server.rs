@@ -227,8 +227,17 @@ impl Server {
     pub(crate) fn refresh(&mut self) {
         self.refresh_data_drag();
         self.space.refresh();
-        self.windows
-            .retain(|entry| smithay::utils::IsAlive::alive(&entry.window));
+        // A disconnected client may never commit a null buffer or send a
+        // graceful role destroy. Use the same terminal removal path.
+        let dead: Vec<_> = self
+            .windows
+            .iter()
+            .filter(|entry| !smithay::utils::IsAlive::alive(&entry.window))
+            .map(|entry| entry.window.clone())
+            .collect();
+        for window in dead {
+            self.remove_window(&window);
+        }
         self.popups.cleanup();
         self.toplevels.cleanup_closed_handles();
         for focus in &mut self.workspace_focus {

@@ -6,7 +6,9 @@ for tool in kwin_wayland dbus-run-session python3 timeout xmessage xdotool xprop
   command -v "$tool" >/dev/null || { echo "Missing optional smoke dependency: $tool" >&2; exit 2; }
 done
 if [[ "${1:-}" != "--isolated" ]]; then
+  cargo build --locked --example foreign-close-observer
   cargo build --locked
+  target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
   # Mount/network isolation is mandatory, not a fallback to desktop sockets.
   # Root in this namespace maps to the caller, never host root.
   exec unshare --user --map-root-user --mount --net --propagation private bash -c '
@@ -14,13 +16,14 @@ if [[ "${1:-}" != "--isolated" ]]; then
     mount -t tmpfs -o mode=1777,size=128M tmpfs /tmp
     mkdir -m1777 /tmp/.X11-unix
     test ! -e /tmp/.X0-lock
-    exec "$1" --isolated
-  ' bash "$PWD/scripts/xwayland-smoke"
+    exec "$1" --isolated "$2"
+  ' bash "$PWD/scripts/xwayland-smoke" "$target"
 fi
 # Guard against someone manually invoking the internal stage outside the namespace.
 test "$(id -u)" = 0
 test "$(stat -f -c %T /tmp)" = tmpfs
 test ! -e /tmp/.X0-lock
+target="${2:-$PWD/target}"
 # Simulate occupied, invisible-PID lock files. No stale lock may be reclaimed.
 for n in $(seq 64 127); do
   [[ "$n" = 91 ]] || printf '9999999999\n' > "/tmp/.X${n}-lock"
@@ -31,7 +34,7 @@ echo "Private mount/network smoke; /tmp logs live only until namespace exits."
 cat > "$tmp/smoke.sh" <<'INNER'
 #!/bin/bash
 set -euo pipefail
-host= comp= app=
+host= comp= app= observer=
 cleanup() {
   # Let the compositor unwind its own X display lock/socket, then stop the
   # other explicit children. Do not terminate any process on a different display.
@@ -39,7 +42,7 @@ cleanup() {
     kill -TERM "$comp" 2>/dev/null || true
     wait "$comp" || true
   fi
-  for pid in "${app:-}" "${host:-}"; do [[ -z "$pid" ]] || kill -TERM "$pid" 2>/dev/null || true; done
+  for pid in "${observer:-}" "${app:-}" "${host:-}"; do [[ -z "$pid" ]] || kill -TERM "$pid" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1280 --height 800 > "$TMPROOT/host.log" 2>&1 &
@@ -58,6 +61,14 @@ test "$display" = :91
 # Only use the newly announced isolated display, never a host display.
 export DISPLAY="$display"
 test "$(stat -c '%a' "/tmp/.X11-unix/X${display#:}")" = 600
+WAYLAND_DISPLAY=bd-dragon-1 timeout -k 1 15 "$OBSERVER" >"$TMPROOT/observer.log" 2>&1 &
+observer=$!
+for i in $(seq 1 100); do
+  grep -q '^READY$' "$TMPROOT/observer.log" && break
+  kill -0 "$observer" 2>/dev/null || { cat "$TMPROOT/observer.log";exit 1; }
+  sleep .1
+done
+grep -q '^READY$' "$TMPROOT/observer.log"
 xmessage -title BD-X11-Smoke "Baby Dragon X11 smoke" > "$TMPROOT/app.log" 2>&1 &
 app=$!
 for i in $(seq 1 100); do
@@ -101,6 +112,15 @@ except (OSError, ValueError, KeyError, IndexError):
 sys.exit(1)
 PY
   then
+    for n in $(seq 1 40); do grep -q '^MAPPED$' "$TMPROOT/observer.log" && break; sleep .05; done
+    grep -q '^MAPPED$' "$TMPROOT/observer.log"
+    kill -TERM "$app"
+    wait "$app" || true
+    app=
+    wait "$observer" || { cat "$TMPROOT/observer.log";exit 1; }
+    observer=
+    cat "$TMPROOT/observer.log"
+    grep -q '^PASS independent XWayland task observer received Closed once$' "$TMPROOT/observer.log"
     kill -TERM "$comp"
     wait "$comp" || { cat "$TMPROOT/comp.log"; exit 1; }
     comp=
@@ -116,4 +136,4 @@ PY
 done
 cat "$TMPROOT/comp.log"; cat "$TMPROOT/app.log"; exit 1
 INNER
-env -i PATH=/usr/bin:/bin USER="$USER" HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen TMPROOT="$tmp" COMP="$PWD/target/debug/bd-compositor" timeout -k 2s 30s dbus-run-session -- bash "$tmp/smoke.sh" 2>"$tmp/session.log"
+env -i PATH=/usr/bin:/bin USER="$USER" HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen TMPROOT="$tmp" COMP="$target/debug/bd-compositor" OBSERVER="$target/debug/examples/foreign-close-observer" timeout -k 2s 30s dbus-run-session -- bash "$tmp/smoke.sh" 2>"$tmp/session.log"

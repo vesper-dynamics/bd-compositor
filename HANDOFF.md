@@ -1,3 +1,21 @@
+# Task-list lifecycle regression
+
+The compositor now explicitly takes and closes each foreign-toplevel handle
+before terminal removal, shared by XDG role destruction, dead-client refresh
+and XWayland unmap/destruction. Dropping the compositor's reference is
+insufficient because every independent observer holds its own strong handle.
+Removal clears scene membership, remembered workspace focus, matching drag
+and stale input authority, without stealing focus from a live unrelated
+panel or lock surface. Null-buffer unmap still closes the handle explicitly
+and permits a future remap.
+
+Both real socketpair regressions (mapped XDG destruction and minimized
+abrupt disconnect with no null attach) failed before this fix and pass after:
+one Closed event to an independent observer, no reannouncement to a later
+observer, empty scene and workspace references. Private XWayland smoke also
+observed an actual X11 fixture map, focus, minimize/restore, close and exactly
+one independent foreign Closed notification. No host display touched.
+
 # Shortcut configuration development checkpoint
 
 Version-1 nine-action map, exact Super/Alt chords and headless describe/validate

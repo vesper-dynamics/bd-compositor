@@ -6,6 +6,7 @@ use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     delegate_foreign_toplevel_list,
     desktop::Window,
+    utils::IsAlive,
     wayland::{
         compositor::with_states,
         foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState},
@@ -94,11 +95,81 @@ impl Server {
             handle.send_done();
         }
     }
+    /// Every terminal window removal must explicitly close its public
+    /// foreign handle. Observers own strong Smithay handles independently of
+    /// this window, so dropping our reference alone never guarantees Closed.
+    pub(crate) fn remove_window(&mut self, window: &Window) {
+        use smithay::wayland::seat::WaylandFocus;
+        let Some(index) = self
+            .windows
+            .iter()
+            .position(|entry| &entry.window == window)
+        else {
+            return;
+        };
+        // Close before removing the entry, even if it is minimized or on an
+        // inactive workspace. Taking the handle prevents a duplicate event
+        // on the subsequent destroy/disconnect callback.
+        if let Some(handle) = self.windows[index].handle.take() {
+            handle.send_closed();
+        }
+        if let Some(root) = window.wl_surface() {
+            if self
+                .input_authority
+                .as_ref()
+                .is_some_and(|event| &event.root == root.as_ref())
+            {
+                self.input_authority = None;
+            }
+            self.cancel_data_drag_from(&root);
+        }
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.window() == window)
+        {
+            // Do not send a resize configure to a destroyed role.
+            self.drag = None;
+        }
+        self.space.unmap_elem(window);
+        self.windows.remove(index);
+        self.clear_focus_if_hidden(window);
+        self.toplevels.cleanup_closed_handles();
+    }
+
     pub(crate) fn clear_focus_if_hidden(&mut self, window: &Window) {
-        if self.focused_window().as_ref() == Some(window) {
+        use smithay::wayland::seat::WaylandFocus;
+        let keyboard = self.seat.get_keyboard();
+        let focused = keyboard
+            .as_ref()
+            .and_then(|keyboard| keyboard.current_focus());
+        let matched = focused.as_ref().is_some_and(|focus| {
+            // The X11 surface can already have lost its Wayland association.
+            if let crate::focus::KeyboardFocus::X11(x11, _) = focus
+                && window.x11_surface() == Some(x11.as_ref())
+            {
+                return true;
+            }
+            window.wl_surface().is_some_and(|surface| {
+                focus.surface() == surface.as_ref()
+                    || (focus.alive() && self.root_surface(focus.surface()) == *surface)
+            })
+        });
+        let remembered = self.workspace_focus[self.workspace].as_ref() == Some(window);
+        for focus in &mut self.workspace_focus {
+            if focus.as_ref() == Some(window) {
+                *focus = None;
+            }
+        }
+        // Never steal focus from an unrelated live panel or a lock surface.
+        // Recover if our removed window was focused or was the remembered
+        // current window and the actual focus has disappeared.
+        if !self.lock.active()
+            && (matched || (remembered && focused.as_ref().is_none_or(|focus| !focus.alive())))
+        {
             if let Some(next) = self.topmost_window() {
                 self.focus_window(&next);
-            } else if let Some(keyboard) = self.seat.get_keyboard() {
+            } else if let Some(keyboard) = keyboard {
                 keyboard.set_focus(self, None, smithay::utils::SERIAL_COUNTER.next_serial());
             }
         }

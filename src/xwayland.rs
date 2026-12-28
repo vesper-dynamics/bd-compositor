@@ -37,9 +37,7 @@ impl Server {
     }
     fn remove_xwindow(&mut self, surface: &X11Surface) {
         if let Some(window) = self.xwindow(surface) {
-            self.space.unmap_elem(&window);
-            self.clear_focus_if_hidden(&window);
-            self.windows.retain(|w| w.window != window);
+            self.remove_window(&window);
         }
     }
     fn place_xwindow(&mut self, surface: &X11Surface, placement: Placement) {

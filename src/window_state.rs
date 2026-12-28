@@ -180,7 +180,7 @@ impl Server {
         self.space
             .elements()
             .rev()
-            .find(|w| !w.x11_surface().is_some_and(|x| x.is_override_redirect()))
+            .find(|w| w.alive() && !w.x11_surface().is_some_and(|x| x.is_override_redirect()))
             .cloned()
     }
     pub(crate) fn focused_window(&self) -> Option<Window> {

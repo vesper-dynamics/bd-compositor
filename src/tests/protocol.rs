@@ -26,6 +26,8 @@ struct Client {
     foreign_title: Option<String>,
     foreign_app_id: Option<String>,
     foreign_closed: bool,
+    foreign_opened: usize,
+    foreign_closed_count: usize,
     top_configured: Option<(i32, i32, Vec<u32>)>,
     layer_configured: Option<(u32, u32)>,
 }
@@ -55,13 +57,16 @@ delegate_noop!(Client:ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Client:ignore wl_buffer::WlBuffer);
 impl Dispatch<foreign_list::ExtForeignToplevelListV1, ()> for Client {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &foreign_list::ExtForeignToplevelListV1,
-        _: foreign_list::Event,
+        event: foreign_list::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if matches!(event, foreign_list::Event::Toplevel { .. }) {
+            state.foreign_opened += 1;
+        }
     }
     wayland_client::event_created_child!(Client, foreign_list::ExtForeignToplevelListV1, [0 => (foreign_handle::ExtForeignToplevelHandleV1, ())]);
 }
@@ -79,6 +84,7 @@ impl Dispatch<foreign_handle::ExtForeignToplevelHandleV1, ()> for Client {
             foreign_handle::Event::AppId { app_id } => state.foreign_app_id = Some(app_id),
             foreign_handle::Event::Closed => {
                 state.foreign_closed = true;
+                state.foreign_closed_count += 1;
                 handle.destroy();
             }
             _ => {}
@@ -383,4 +389,149 @@ fn announces_globals_and_configures_toplevel_and_panel() {
     }
     assert!(child.is_finished(), "protocol client did not complete");
     child.join().unwrap();
+}
+
+/// A separate taskbar observer holds its own live foreign handle. The owner
+/// never null-attaches a buffer before closing. Both explicit destruction and
+/// abrupt socket loss must report Closed, once, and never reannounce the task.
+fn foreign_observer_removes_closed_window(abrupt: bool) {
+    use std::sync::mpsc;
+    let (mut display, mut server) = Server::new(640, 480).unwrap();
+    let (server_owner, owner) = UnixStream::pair().unwrap();
+    let (server_observer, observer) = UnixStream::pair().unwrap();
+    let (server_late, late) = UnixStream::pair().unwrap();
+    for socket in [server_owner, server_observer, server_late] {
+        server.insert_client(socket).unwrap();
+    }
+    let (mapped_tx, mapped_rx) = mpsc::channel();
+    let (focused_tx, focused_rx) = mpsc::channel();
+    let child = std::thread::spawn(move || {
+        let observer_conn = Connection::from_socket(observer).unwrap();
+        let mut oq = observer_conn.new_event_queue::<Client>();
+        let oh = oq.handle();
+        let oreg = observer_conn.display().get_registry(&oh, ());
+        let mut observed = Client::default();
+        oq.roundtrip(&mut observed).unwrap();
+        let (name, version) = observed.globals["ext_foreign_toplevel_list_v1"];
+        let _list: foreign_list::ExtForeignToplevelListV1 =
+            oreg.bind(name, version.min(1), &oh, ());
+        oq.roundtrip(&mut observed).unwrap();
+        assert_eq!(observed.foreign_opened, 0);
+
+        let abrupt_socket = owner.try_clone().unwrap();
+        let conn = Connection::from_socket(owner).unwrap();
+        let mut queue = conn.new_event_queue::<Client>();
+        let qh = queue.handle();
+        let registry = conn.display().get_registry(&qh, ());
+        let mut state = Client::default();
+        queue.roundtrip(&mut state).unwrap();
+        let (name, version) = state.globals["wl_compositor"];
+        let compositor: wl_compositor::WlCompositor = registry.bind(name, version.min(4), &qh, ());
+        let (name, version) = state.globals["xdg_wm_base"];
+        let shell: xdg_wm_base::XdgWmBase = registry.bind(name, version.min(3), &qh, ());
+        let (name, version) = state.globals["wl_shm"];
+        let shm: wl_shm::WlShm = registry.bind(name, version.min(1), &qh, ());
+        let base = compositor.create_surface(&qh, ());
+        let xdg = shell.get_xdg_surface(&base, &qh, ());
+        let top = xdg.get_toplevel(&qh, ());
+        top.set_title("Closing fixture".into());
+        top.set_app_id("org.babydragon.closed-fixture".into());
+        base.commit();
+        queue.roundtrip(&mut state).unwrap();
+        assert!(state.xdg_configured);
+        let path = std::env::temp_dir().join(format!(
+            "bd-close-fixture-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        file.set_len(64 * 64 * 4).unwrap();
+        let pool = shm.create_pool(file.as_fd(), 64 * 64 * 4, &qh, ());
+        let buffer = pool.create_buffer(0, 64, 64, 64 * 4, wl_shm::Format::Argb8888, &qh, ());
+        base.attach(Some(&buffer), 0, 0);
+        base.commit();
+        queue.roundtrip(&mut state).unwrap();
+        oq.roundtrip(&mut observed).unwrap();
+        assert_eq!(observed.foreign_opened, 1);
+        assert_eq!(
+            observed.foreign_app_id.as_deref(),
+            Some("org.babydragon.closed-fixture")
+        );
+        assert!(!observed.foreign_closed);
+        mapped_tx.send(()).unwrap();
+        focused_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        if abrupt {
+            abrupt_socket.shutdown(std::net::Shutdown::Both).unwrap();
+        } else {
+            // No null attach: destroy the still-mapped role.
+            top.destroy();
+            xdg.destroy();
+            base.destroy();
+            queue.roundtrip(&mut state).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !observed.foreign_closed && Instant::now() < deadline {
+            oq.roundtrip(&mut observed).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            observed.foreign_closed,
+            "independent taskbar observer never received Closed"
+        );
+        oq.roundtrip(&mut observed).unwrap();
+        assert_eq!(observed.foreign_closed_count, 1);
+        // A late observer must not rediscover the closed task even while the
+        // original taskbar connection remains alive.
+        let conn = Connection::from_socket(late).unwrap();
+        let mut queue = conn.new_event_queue::<Client>();
+        let h = queue.handle();
+        let reg = conn.display().get_registry(&h, ());
+        let mut late_observed = Client::default();
+        queue.roundtrip(&mut late_observed).unwrap();
+        let (name, version) = late_observed.globals["ext_foreign_toplevel_list_v1"];
+        let _: foreign_list::ExtForeignToplevelListV1 = reg.bind(name, version.min(1), &h, ());
+        queue.roundtrip(&mut late_observed).unwrap();
+        assert_eq!(late_observed.foreign_opened, 0);
+        assert_eq!(late_observed.foreign_closed_count, 0);
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !child.is_finished() && Instant::now() < deadline {
+        display.dispatch_clients(&mut server).unwrap();
+        if mapped_rx.try_recv().is_ok() {
+            let window = server.space.elements().next().cloned().unwrap();
+            server.focus_window(&window);
+            assert_eq!(server.focused_window(), Some(window.clone()));
+            // Verify removal clears a previously remembered workspace reference.
+            server.workspace_focus[2] = Some(window.clone());
+            if abrupt {
+                server.minimize(&window);
+            }
+            focused_tx.send(()).unwrap();
+        }
+        server.refresh();
+        display.flush_clients().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(child.is_finished(), "close regression fixture timed out");
+    child.join().unwrap();
+    assert!(server.windows.is_empty());
+    assert!(server.space.elements().next().is_none());
+    assert!(server.workspace_focus.iter().all(Option::is_none));
+    assert!(server.focused_window().is_none());
+}
+
+#[test]
+fn sends_closed_to_independent_observer_on_mapped_xdg_destroy() {
+    foreign_observer_removes_closed_window(false);
+}
+#[test]
+fn sends_closed_to_independent_observer_on_minimized_owner_disconnect() {
+    foreign_observer_removes_closed_window(true);
 }

@@ -41,7 +41,7 @@ pub(crate) enum Drag {
     },
 }
 impl Drag {
-    fn window(&self) -> &Window {
+    pub(crate) fn window(&self) -> &Window {
         match self {
             Self::Move { window, .. } | Self::Resize { window, .. } => window,
         }

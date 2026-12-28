@@ -211,9 +211,7 @@ impl XdgShellHandler for Server {
     }
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         if let Some(window) = self.window_for(surface.wl_surface()) {
-            self.space.unmap_elem(&window);
-            self.clear_focus_if_hidden(&window);
-            self.windows.retain(|entry| entry.window != window);
+            self.remove_window(&window);
         }
     }
 }
