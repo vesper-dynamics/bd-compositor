@@ -34,6 +34,9 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
     let initial = backend.window_size();
     let (mut display, mut server) = Server::new(initial.w, initial.h)?;
     server.enable_dmabuf(backend.renderer());
+    if config.screencopy {
+        server.enable_screencopy();
+    }
     server.launch_config = config;
     let listener = ListeningSocket::bind_auto("bd-dragon", 1..32)?;
     println!(
@@ -85,6 +88,7 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
         display.dispatch_clients(&mut server)?;
         server.validate_imports(backend.renderer());
         server.refresh();
+        server.capture_pending(backend.renderer());
         children.reap();
         if let Some(child) = shell_child.as_mut()
             && !matches!(child.try_wait(), Ok(None))
@@ -128,9 +132,12 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
                     renderer,
                     &mut framebuffer,
                     size,
-                    Transform::Flipped180,
-                    &cursor,
-                    false,
+                    crate::scene::SceneOptions {
+                        transform: Transform::Flipped180,
+                        cursor: &cursor,
+                        draw_named_cursor: false,
+                        draw_drag_icon: true,
+                    },
                 )?;
             }
             display.flush_clients()?;

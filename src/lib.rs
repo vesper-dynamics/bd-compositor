@@ -10,6 +10,7 @@ pub mod nested;
 mod popup;
 mod protocol;
 mod scene;
+mod screencopy;
 mod selection;
 pub mod server;
 mod toplevels;

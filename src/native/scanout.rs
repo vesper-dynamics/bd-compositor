@@ -221,9 +221,12 @@ impl Scanout {
                 &mut self.renderer,
                 &mut target,
                 (i32::from(w), i32::from(h)).into(),
-                Transform::Normal,
-                &cursor,
-                true,
+                crate::scene::SceneOptions {
+                    transform: Transform::Normal,
+                    cursor: &cursor,
+                    draw_named_cursor: true,
+                    draw_drag_icon: true,
+                },
             )?
         };
         // Complete GPU writes before handing the buffer to KMS.

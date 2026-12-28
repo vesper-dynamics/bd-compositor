@@ -20,6 +20,7 @@ pub struct LaunchConfig {
     launcher: Option<Program>,
     terminal: Option<Program>,
     shell: Option<Program>,
+    pub(crate) screencopy: bool,
 }
 impl LaunchConfig {
     /// Parse only the documented explicit flags; program arguments are literal.
@@ -32,6 +33,7 @@ impl LaunchConfig {
                 return Err("empty launch argument");
             }
             match pair[0].as_str() {
+                "--screencopy" if value == "on" && !config.screencopy => config.screencopy = true,
                 "--launcher-program" if config.launcher.is_none() => {
                     config.launcher = Some(Program {
                         executable: value,
@@ -195,6 +197,13 @@ impl Children {
 #[test]
 fn literal_config_and_default_disabled() {
     assert!(!LaunchConfig::default().enabled(LaunchKind::Launcher));
+    assert!(!LaunchConfig::default().screencopy);
+    assert!(
+        LaunchConfig::parse(&["--screencopy".into(), "on".into()])
+            .unwrap()
+            .screencopy
+    );
+    assert!(LaunchConfig::parse(&["--screencopy".into(), "off".into()]).is_err());
     let args = [
         "--launcher-program",
         "bd-desktop",

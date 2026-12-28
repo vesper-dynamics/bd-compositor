@@ -15,15 +15,26 @@ use smithay::{
 };
 use std::time::Duration;
 
+pub(crate) struct SceneOptions<'a> {
+    pub transform: Transform,
+    pub cursor: &'a CursorImageStatus,
+    pub draw_named_cursor: bool,
+    pub draw_drag_icon: bool,
+}
+
 pub(crate) fn render(
     server: &Server,
     renderer: &mut GlesRenderer,
     framebuffer: &mut GlesTarget<'_>,
     size: Size<i32, Physical>,
-    transform: Transform,
-    cursor: &CursorImageStatus,
-    draw_named_cursor: bool,
+    options: SceneOptions<'_>,
 ) -> Result<SyncPoint, Box<dyn std::error::Error>> {
+    let SceneOptions {
+        transform,
+        cursor,
+        draw_named_cursor,
+        draw_drag_icon,
+    } = options;
     let damage = Rectangle::from_size(size);
     let mut elements = if let Some(window) = server.fullscreen_window() {
         let origin =
@@ -39,7 +50,8 @@ pub(crate) fn render(
             .space
             .render_elements_for_output(renderer, &server.output, 1.0)?
     };
-    if let Some(drag) = &server.data_drag
+    if draw_drag_icon
+        && let Some(drag) = &server.data_drag
         && let Some(icon) = drag.icon.as_ref().filter(|icon| icon.alive())
         && let Some(pointer) = server.seat.get_pointer()
     {

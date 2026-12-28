@@ -24,7 +24,8 @@ Keep small focused modules, forbid local unsafe code where possible, and run scr
 ## Wayland interoperability
 
 - [x] Focus-scoped clipboard and primary selection, client data drag with origin authorization, drag icon composition, cancellation on focus/VT loss; private two-client transfer test.
-- [ ] Real toolkit/file-manager drag and clipboard testing, XWayland and screenshot protocol.
+- [x] Explicit opt-in one-shot wlr-screencopy v1 (full/region/optional cursor), private virtual KWin pixel-accurate test.
+- [ ] Real toolkit/file-manager drag and clipboard testing, physical capture, XWayland and screen locking.
 
 ## 3. Separate hardware session
 

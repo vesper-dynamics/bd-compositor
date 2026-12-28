@@ -31,6 +31,7 @@ impl Runtime {
     }
     pub(super) fn pause(&mut self) {
         self.active = false;
+        self.server.fail_pending_capture();
         self.input.suspend();
         self.scanout.pause();
         self.server.pending_launch = None;

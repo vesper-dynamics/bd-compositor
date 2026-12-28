@@ -99,6 +99,9 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )?;
     server.native = true;
     server.enable_dmabuf(&scanout.renderer);
+    if config.launch.screencopy {
+        server.enable_screencopy();
+    }
     server.launch_config = config.launch;
     let mut input = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
     input
@@ -252,6 +255,9 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     children.handle(&mut runtime.server, socket, kind);
                 }
                 if !runtime.scanout.pending {
+                    runtime
+                        .server
+                        .capture_pending(&mut runtime.scanout.renderer);
                     runtime.scanout.draw(&runtime.server)?;
                     runtime.pending_since = Some(Instant::now());
                 } else if runtime
@@ -263,6 +269,8 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                             .into(),
                     );
                 }
+            } else {
+                runtime.server.fail_pending_capture();
             }
             display.flush_clients()?;
         }

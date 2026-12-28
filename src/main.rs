@@ -9,7 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().is_some_and(|arg| arg == "--drm") {
         if args.get(1).is_some_and(|arg| arg == "--help") {
             println!(
-                "bd-compositor --drm [--device /dev/dri/cardN] [--connector DP-1] [same explicit launch options as --nested]\nExperimental, single-output; run only from a separate active text VT."
+                "bd-compositor --drm [--device /dev/dri/cardN] [--connector DP-1] [same explicit launch options as --nested] [--screencopy on]\nExperimental, single-output; run only from a separate active text VT."
             );
             return Ok(());
         }
@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
         println!(
-            "bd-compositor --nested | --drm (optional drm feature)\nExplicitly open an isolated Smithay Wayland compositor in a normal host window. No clients are autostarted by default. Explicit --shell-program PATH [--shell-arg ARG] starts a cooperating shell and private control channel. Optional --launcher-program PATH [--launcher-arg ARG] and --terminal-program PATH [--terminal-arg ARG] enable deliberate nested Super+Space and Super+Enter launches."
+            "bd-compositor --nested | --drm (optional drm feature)\nExplicitly open an isolated Smithay Wayland compositor in a normal host window. No clients are autostarted by default. Optional --screencopy on enables session-local screenshot access for clients; disabled by default. Explicit --shell-program PATH [--shell-arg ARG] starts a cooperating shell and private control channel. Optional --launcher-program PATH [--launcher-arg ARG] and --terminal-program PATH [--terminal-arg ARG] enable deliberate nested Super+Space and Super+Enter launches."
         );
         return Ok(());
     }

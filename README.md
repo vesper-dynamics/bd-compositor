@@ -118,3 +118,22 @@ Nested frame callbacks are paced independently of outer Winit redraw events,
 so an idle outer frame does not leave mapped clients waiting forever for a
 drawing opportunity. `../baby-dragon/scripts/theme-sync-smoke` tests two actual
 private Wayland clients automatically repainting after a shared palette choice.
+
+## Explicit screenshots
+
+Pass `--screencopy on` to either backend to advertise the one-shot
+`zwlr_screencopy_manager_v1` version 1 protocol. It is absent by default;
+when explicitly enabled, any app on that Baby Dragon display can request a
+screenshot. It never reads the host Plasma framebuffer. Captures are
+composed from Baby Dragon surfaces only, using a separate offscreen GLES
+target; the client supplies exact ARGB8888 shared-memory storage. Supports
+full-output and clipped region captures, with optional cursor overlay.
+One in-flight request and a 100 ms minimum interval bound repeated capture;
+64 MiB frame cap, buffer bounds and output/mode checks reject bad requests.
+No files are written or history retained by the compositor. This is not a
+continuous screen-sharing/damage-capture service.
+
+`../baby-dragon/scripts/screencopy-smoke` verifies full and clipped capture,
+exact red/blue fixture pixels and orientation, and cursor-only differences
+using real separate Wayland clients inside a disposable virtual KWin host.
+No user content is captured. Physical native screenshot validation is pending.

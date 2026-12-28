@@ -33,6 +33,7 @@ pub struct Server {
     pub(crate) data: DataDeviceState,
     pub(crate) primary: PrimarySelectionState,
     pub(crate) data_drag: Option<crate::selection::DataDrag>,
+    pub(crate) capture: crate::screencopy::CaptureState,
     pub(crate) seat: Seat<Self>,
     pub(crate) output: Output,
     pub(crate) space: Space<Window>,
@@ -129,6 +130,7 @@ impl Server {
             data,
             primary,
             data_drag: None,
+            capture: Default::default(),
             seat,
             output,
             space,
@@ -181,6 +183,7 @@ impl Server {
     }
 
     pub(crate) fn configure_mode(&mut self, mode: Mode) {
+        self.fail_pending_capture();
         self.output.change_current_state(
             Some(mode),
             Some(Transform::Normal),

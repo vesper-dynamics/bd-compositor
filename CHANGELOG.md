@@ -10,3 +10,5 @@
 - Added optional explicit single-output native DRM/KMS/GBM/EGL and libinput backend via udev/libseat. Shared scene and input routing, kernel mode selection, page-flip pacing, VT checks, pause/resume and exit handling. Native hardware still requires a manual test.
 
 - Session-local normal and primary selection with focused-client offers. Verified two real independent Wayland clients transfer exact synthetic text through protocol file descriptors. Validated client drag origin and pointer grab, rendered drag icons, and cancelled negotiated drags safely on focus/VT loss. No host clipboard bridge.
+
+- Added opt-in one-shot wlr-screencopy v1 using bounded offscreen rendering, checked ARGB8888 SHM and optional cursor. Real isolated synthetic client verified exact full and cropped capture.

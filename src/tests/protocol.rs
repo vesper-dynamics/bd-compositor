@@ -194,6 +194,7 @@ fn announces_globals_and_configures_toplevel_and_panel() {
         let registry = connection.display().get_registry(&qh, ());
         let mut state = Client::default();
         queue.roundtrip(&mut state).unwrap();
+        assert!(!state.globals.contains_key("zwlr_screencopy_manager_v1"));
         for global in [
             "wl_compositor",
             "wl_shm",
