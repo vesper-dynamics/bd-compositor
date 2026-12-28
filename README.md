@@ -8,6 +8,10 @@ The default build runs nested in a normal host window. An optional experimental 
 
 [Run nested](#run) · [Native hardware experiment](#experimental-native-hardware-session) · [XWayland](#optional-xwayland) · [Screenshots](#explicit-screenshots) · [Media keys](#media-keys) · [Roadmap](ROADMAP.md)
 
+
+[Configurable compositor shortcuts](docs/shortcuts.md) support a complete
+validated explicit startup map while retaining reserved recovery and workspace keys.
+
 ## Run
 
 ```sh

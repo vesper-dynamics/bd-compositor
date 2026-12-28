@@ -23,18 +23,25 @@ pub struct LaunchConfig {
     pub(crate) screencopy: bool,
     pub(crate) media_keys: bool,
     pub(crate) xwayland: bool,
+    pub(crate) shortcuts: crate::shortcuts::Shortcuts,
 }
 impl LaunchConfig {
     /// Parse only the documented explicit flags; program arguments are literal.
-    pub fn parse(args: &[String]) -> Result<Self, &'static str> {
+    pub fn parse(args: &[String]) -> Result<Self, String> {
         let mut config = Self::default();
+        let mut shortcuts_set = false;
         let (pairs, remainder) = args.as_chunks::<2>();
         for pair in pairs {
             let value = pair[1].clone();
             if value.is_empty() {
-                return Err("empty launch argument");
+                return Err("empty launch argument".into());
             }
             match pair[0].as_str() {
+                "--shortcuts" if !shortcuts_set => {
+                    config.shortcuts =
+                        crate::shortcuts::Shortcuts::read(std::path::Path::new(&value))?;
+                    shortcuts_set = true;
+                }
                 "--screencopy" if value == "on" && !config.screencopy => config.screencopy = true,
                 "--xwayland" if value == "on" && !config.xwayland => config.xwayland = true,
                 "--media-keys" if value == "on" && !config.media_keys => config.media_keys = true,
@@ -74,14 +81,14 @@ impl LaunchConfig {
                     .ok_or("configure terminal program first")?
                     .args
                     .push(value),
-                _ => return Err("unknown or duplicate launch option"),
+                _ => return Err("unknown or duplicate launch option".into()),
             }
         }
         if !remainder.is_empty() {
-            return Err("missing launch option value");
+            return Err("missing launch option value".into());
         }
         if config.media_keys && config.shell.is_none() {
-            return Err("media keys require an explicitly configured shell");
+            return Err("media keys require an explicitly configured shell".into());
         }
         Ok(config)
     }

@@ -40,12 +40,12 @@ pub struct Config {
 }
 impl Config {
     /// Parse native options and literal program arguments without opening devices.
-    pub fn parse(args: &[String]) -> Result<Self, &'static str> {
+    pub fn parse(args: &[String]) -> Result<Self, String> {
         let mut config = Self::default();
         let mut launch = Vec::new();
         let (pairs, remainder) = args.as_chunks::<2>();
         if !remainder.is_empty() {
-            return Err("missing native option value");
+            return Err("missing native option value".into());
         }
         for pair in pairs {
             match pair[0].as_str() {
@@ -60,7 +60,7 @@ impl Config {
                 }
                 "--vrr" if pair[1] == "on" && !config.vrr => config.vrr = true,
                 "--device" | "--connector" | "--mode" | "--vrr" => {
-                    return Err("duplicate or empty native output option");
+                    return Err("duplicate or empty native output option".into());
                 }
                 _ => launch.extend_from_slice(pair),
             }

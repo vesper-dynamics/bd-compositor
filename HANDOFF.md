@@ -1,3 +1,17 @@
+# Shortcut configuration development checkpoint
+
+Version-1 nine-action map, exact Super/Alt chords and headless describe/validate
+JSON. Configuration is explicitly selected at startup only, bounded regular
+file, no duplicate commands/keys and no reserved workspace, native recovery
+or media chords in grammar. Existing enabled launcher/terminal gates and
+lock, popup, data-drag and hardware policies are unchanged. Default 24 and DRM 29 tests passed (one optional lock probe ignored in each),
+including the actual headless CLI and invalid nested/native startup refusal.
+Optional `scripts/shortcuts-smoke` mapped an isolated virtual KWin nested
+session from a custom Alt+X configuration, no clients started. Default and
+DRM/XWayland development binaries were built and staged separately.
+No host display, input device or configuration changes were made. Physical key input and
+native hardware session testing remain outstanding.
+
 # bd-compositor · 0.5.0-dev
 
 Rust build, formatting, Clippy and real-client protocol test passed. The test connects over a private stream, announces globals, configures an XDG toplevel and a 1280×44 layer panel. No live host compositor, display settings or login session were changed. Nested renderer and GPU interoperability still need live verification.

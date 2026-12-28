@@ -65,6 +65,33 @@ enum Shortcut {
     NativeVt(i32),
 }
 
+/// Translate configured keys only after lock, grabs, drag and reserved
+/// native/media/workspace paths have been evaluated. Unconfigured launch
+/// actions are forwarded to the client.
+fn configured_shortcut(
+    launch: &crate::launch::LaunchConfig,
+    modifiers: &smithay::input::keyboard::ModifiersState,
+    symbol: u32,
+) -> Option<Shortcut> {
+    use crate::{launch::LaunchKind, shortcuts::Action};
+    match launch.shortcuts.match_key(modifiers, symbol)? {
+        Action::Close => Some(Shortcut::Close),
+        Action::Launcher if launch.enabled(LaunchKind::Launcher) => {
+            Some(Shortcut::Launch(LaunchKind::Launcher))
+        }
+        Action::Terminal if launch.enabled(LaunchKind::Terminal) => {
+            Some(Shortcut::Launch(LaunchKind::Terminal))
+        }
+        Action::Launcher | Action::Terminal => None,
+        Action::Fullscreen => Some(Shortcut::Fullscreen),
+        Action::Cycle => Some(Shortcut::Cycle),
+        Action::SnapLeft => Some(Shortcut::SnapLeft),
+        Action::SnapRight => Some(Shortcut::SnapRight),
+        Action::Maximize => Some(Shortcut::Maximize),
+        Action::Minimize => Some(Shortcut::Minimize),
+    }
+}
+
 struct Hit {
     surface: WlSurface,
     origin: Point<f64, Logical>,
@@ -415,37 +442,11 @@ impl Server {
                         {
                             workspace_key.map(|index| Shortcut::Workspace(index, modifiers.shift))
                         } else {
-                            match (
-                                modifiers.logo,
-                                modifiers.alt,
-                                modifiers.ctrl,
+                            configured_shortcut(
+                                &server.launch_config,
+                                modifiers,
                                 handle.modified_sym().raw(),
-                            ) {
-                                (true, false, false, keysyms::KEY_q) => Some(Shortcut::Close),
-                                (true, false, false, keysyms::KEY_space)
-                                    if server
-                                        .launch_config
-                                        .enabled(crate::launch::LaunchKind::Launcher) =>
-                                {
-                                    Some(Shortcut::Launch(crate::launch::LaunchKind::Launcher))
-                                }
-                                (true, false, false, keysyms::KEY_Return)
-                                    if server
-                                        .launch_config
-                                        .enabled(crate::launch::LaunchKind::Terminal) =>
-                                {
-                                    Some(Shortcut::Launch(crate::launch::LaunchKind::Terminal))
-                                }
-                                (true, false, false, keysyms::KEY_f) => Some(Shortcut::Fullscreen),
-                                (false, true, false, keysyms::KEY_Tab) => Some(Shortcut::Cycle),
-                                (true, false, false, keysyms::KEY_Left) => Some(Shortcut::SnapLeft),
-                                (true, false, false, keysyms::KEY_Right) => {
-                                    Some(Shortcut::SnapRight)
-                                }
-                                (true, false, false, keysyms::KEY_Up) => Some(Shortcut::Maximize),
-                                (true, false, false, keysyms::KEY_Down) => Some(Shortcut::Minimize),
-                                _ => None,
-                            }
+                            )
                         };
                         if action.is_some() {
                             server.intercepted.insert(key);
@@ -559,5 +560,62 @@ impl Server {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod configurable_tests {
+    use super::*;
+    use smithay::input::keyboard::ModifiersState;
+    #[test]
+    fn launch_gates_remain_explicit_and_extra_modifiers_forward() {
+        let logo = ModifiersState {
+            logo: true,
+            ..Default::default()
+        };
+        let alt = ModifiersState {
+            alt: true,
+            ..Default::default()
+        };
+        let default = crate::launch::LaunchConfig::default();
+        assert!(configured_shortcut(&default, &logo, keysyms::KEY_space).is_none());
+        assert!(configured_shortcut(&default, &logo, keysyms::KEY_Return).is_none());
+        assert!(matches!(
+            configured_shortcut(&default, &logo, keysyms::KEY_q),
+            Some(Shortcut::Close)
+        ));
+        assert!(matches!(
+            configured_shortcut(&default, &alt, keysyms::KEY_Tab),
+            Some(Shortcut::Cycle)
+        ));
+        assert!(
+            configured_shortcut(
+                &default,
+                &ModifiersState {
+                    shift: true,
+                    ..logo
+                },
+                keysyms::KEY_Left
+            )
+            .is_none()
+        );
+        let config = crate::launch::LaunchConfig::parse(
+            &[
+                "--launcher-program",
+                "/usr/bin/false",
+                "--terminal-program",
+                "/usr/bin/false",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert!(matches!(
+            configured_shortcut(&config, &logo, keysyms::KEY_space),
+            Some(Shortcut::Launch(crate::launch::LaunchKind::Launcher))
+        ));
+        assert!(matches!(
+            configured_shortcut(&config, &logo, keysyms::KEY_Return),
+            Some(Shortcut::Launch(crate::launch::LaunchKind::Terminal))
+        ));
     }
 }

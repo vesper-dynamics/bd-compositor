@@ -16,6 +16,7 @@ mod screencopy;
 mod selection;
 pub mod server;
 mod session_lock;
+pub mod shortcuts;
 mod toplevels;
 mod window_state;
 mod workspaces;
