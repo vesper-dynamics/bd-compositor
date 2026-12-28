@@ -22,6 +22,7 @@ pub struct LaunchConfig {
     shell: Option<Program>,
     pub(crate) screencopy: bool,
     pub(crate) media_keys: bool,
+    pub(crate) xwayland: bool,
 }
 impl LaunchConfig {
     /// Parse only the documented explicit flags; program arguments are literal.
@@ -35,6 +36,7 @@ impl LaunchConfig {
             }
             match pair[0].as_str() {
                 "--screencopy" if value == "on" && !config.screencopy => config.screencopy = true,
+                "--xwayland" if value == "on" && !config.xwayland => config.xwayland = true,
                 "--media-keys" if value == "on" && !config.media_keys => config.media_keys = true,
                 "--launcher-program" if config.launcher.is_none() => {
                     config.launcher = Some(Program {
@@ -90,6 +92,7 @@ impl LaunchConfig {
         &self,
         display: &OsStr,
         control: &crate::control::Control,
+        xdisplay: Option<&str>,
     ) -> std::io::Result<Option<Child>> {
         let Some(program) = &self.shell else {
             return Ok(None);
@@ -105,6 +108,7 @@ impl LaunchConfig {
             .env("GDK_BACKEND", "wayland")
             .env("BD_CONTROL_SOCKET", control.path())
             .env("BD_CONTROL_TOKEN", control.token());
+        x_environment(&mut command, xdisplay);
         command.spawn().map(Some)
     }
     pub(crate) fn enabled(&self, kind: LaunchKind) -> bool {
@@ -115,6 +119,16 @@ impl LaunchConfig {
             LaunchKind::Launcher => self.launcher.as_ref(),
             LaunchKind::Terminal => self.terminal.as_ref(),
         }
+    }
+}
+
+fn x_environment(command: &mut Command, xdisplay: Option<&str>) {
+    command.env_remove("XAUTHORITY");
+    if let Some(display) = xdisplay {
+        command
+            .env("DISPLAY", display)
+            .env("QT_QPA_PLATFORM", "wayland;xcb")
+            .env("GDK_BACKEND", "wayland,x11");
     }
 }
 
@@ -130,7 +144,6 @@ pub(crate) struct Children {
     terminals: Vec<Child>,
 }
 impl Children {
-    #[cfg(feature = "drm")]
     pub(crate) fn stop(&mut self) {
         for child in self.launcher.iter_mut().chain(self.terminals.iter_mut()) {
             let _ = child.kill();
@@ -189,6 +202,7 @@ impl Children {
             .env("XDG_SESSION_TYPE", "wayland")
             .env("QT_QPA_PLATFORM", "wayland")
             .env("GDK_BACKEND", "wayland");
+        x_environment(&mut command, server.x11.display.as_deref());
         match command.spawn() {
             Ok(child) => match kind {
                 LaunchKind::Launcher => self.launcher = Some(child),

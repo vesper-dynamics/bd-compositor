@@ -93,6 +93,15 @@ impl Server {
                 self.space.raise_element(&previous, false);
             }
         }
+        if let Some(x11) = window.x11_surface()
+            && !x11.is_override_redirect()
+        {
+            let _ = x11.set_maximized(next == Placement::Maximized);
+            let _ = x11.set_fullscreen(next == Placement::Fullscreen);
+            if rect.size.w > 0 && rect.size.h > 0 {
+                let _ = x11.configure(rect);
+            }
+        }
         if let Some(top) = window.toplevel() {
             top.with_pending_state(|state| {
                 for flag in [
@@ -162,18 +171,29 @@ impl Server {
         }
     }
     pub(crate) fn fullscreen_window(&self) -> Option<Window> {
-        let window = self
-            .focused_window()
-            .or_else(|| self.space.elements().last().cloned())?;
+        let window = self.focused_window().or_else(|| self.topmost_window())?;
         (self.placement(&window) == Some(Placement::Fullscreen)
             && self.space.element_location(&window).is_some())
         .then_some(window)
     }
+    pub(crate) fn topmost_window(&self) -> Option<Window> {
+        self.space
+            .elements()
+            .rev()
+            .find(|w| !w.x11_surface().is_some_and(|x| x.is_override_redirect()))
+            .cloned()
+    }
     pub(crate) fn focused_window(&self) -> Option<Window> {
         let surface = self.seat.get_keyboard()?.current_focus()?;
-        self.window_for(&self.root_surface(&surface))
+        self.window_for(&self.root_surface(surface.surface()))
     }
     pub(crate) fn focus_window(&mut self, window: &Window) {
+        if window
+            .x11_surface()
+            .is_some_and(|x| x.is_override_redirect())
+        {
+            return;
+        }
         self.cancel_data_drag(0);
         if let Some(entry) = self
             .windows
@@ -184,6 +204,9 @@ impl Server {
             && entry.workspace == self.workspace
         {
             entry.minimized = false;
+            if let Some(x11) = window.x11_surface() {
+                let _ = x11.set_suspended(false);
+            }
             self.space
                 .map_element(window.clone(), entry.floating.loc, false);
             let placement = entry.placement;
@@ -194,10 +217,11 @@ impl Server {
         }
         self.workspace_focus[self.workspace] = Some(window.clone());
         self.space.raise_element(window, true);
+        self.raise_xwindow(window);
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(
                 self,
-                window.toplevel().map(|top| top.wl_surface().clone()),
+                crate::focus::KeyboardFocus::from_window(window),
                 SERIAL_COUNTER.next_serial(),
             );
         }
@@ -211,13 +235,16 @@ impl Server {
             .find(|entry| &entry.window == window)
         {
             entry.minimized = true;
+            if let Some(x11) = window.x11_surface() {
+                let _ = x11.set_suspended(true);
+            }
             self.space.unmap_elem(window);
         }
         if self.focused_window().as_ref() == Some(window)
             || self.workspace_focus[self.workspace].as_ref() == Some(window)
         {
             self.workspace_focus[self.workspace] = None;
-            if let Some(next) = self.space.elements().last().cloned() {
+            if let Some(next) = self.topmost_window() {
                 self.focus_window(&next);
             } else if let Some(keyboard) = self.seat.get_keyboard() {
                 keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());

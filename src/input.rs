@@ -125,6 +125,30 @@ impl Server {
         let rect = self.space.element_geometry(&window)?;
         Some((window, start.location, rect))
     }
+    pub(crate) fn valid_x11_drag(
+        &self,
+        surface: &smithay::xwayland::X11Surface,
+    ) -> Option<DragStart> {
+        if self.data_drag.is_some() || self.popup_grab.is_some() || surface.is_override_redirect() {
+            return None;
+        }
+        let pointer = self.seat.get_pointer()?;
+        if !pointer.is_grabbed() {
+            return None;
+        }
+        let start = pointer.grab_start_data()?;
+        let (root, _) = start.focus?;
+        let root = self.root_surface(&root);
+        if surface.wl_surface().as_ref() != Some(&root) {
+            return None;
+        }
+        let window = self.window_for(&root)?;
+        if self.placement(&window) != Some(Placement::Floating) {
+            return None;
+        }
+        let rect = self.space.element_geometry(&window)?;
+        Some((window, start.location, rect))
+    }
     pub(crate) fn finish_drag(&mut self) {
         if let Some(Drag::Resize { window, .. }) = self.drag.take()
             && let Some(top) = window.toplevel()
@@ -182,6 +206,11 @@ impl Server {
                                 .clamp(zone.loc.y, zone.loc.y + zone.size.h.max(1) - 1),
                         );
                         self.space.map_element(window.clone(), at, true);
+                        if let Some(x11) = window.x11_surface() {
+                            let rect =
+                                smithay::utils::Rectangle::new(at.into(), x11.geometry().size);
+                            let _ = x11.configure(rect);
+                        }
                     }
                     Drag::Resize {
                         window,
@@ -205,6 +234,16 @@ impl Server {
                             self.space.map_element(window.clone(), target.loc, true);
                             top.with_pending_state(|state| state.size = Some(target.size));
                             top.send_pending_configure();
+                        } else if let Some(x11) = window.x11_surface() {
+                            let target = resize_rect(
+                                *rect,
+                                (location - *start).to_i32_round(),
+                                *edges,
+                                x11.min_size().unwrap_or((1, 1).into()),
+                                x11.max_size().unwrap_or_default(),
+                            );
+                            self.space.map_element(window.clone(), target.loc, true);
+                            let _ = x11.configure(target);
                         }
                     }
                 }
@@ -237,7 +276,7 @@ impl Server {
                 self.seat
                     .get_keyboard()
                     .expect("registered nested keyboard")
-                    .set_focus(self, Some(focus), serial);
+                    .set_focus(self, Some(focus.into()), serial);
             }
         }
         if state == ButtonState::Pressed {
@@ -399,7 +438,7 @@ impl Server {
                     },
                 );
                 if pressed && result.is_none() {
-                    self.note_input(serial, focus);
+                    self.note_input(serial, focus.map(Into::into));
                 }
                 if let Some(action) = result.flatten() {
                     if let Shortcut::Media(key) = action {
@@ -437,6 +476,8 @@ impl Server {
                             Shortcut::Close => {
                                 if let Some(top) = window.toplevel() {
                                     top.send_close();
+                                } else if let Some(x11) = window.x11_surface() {
+                                    let _ = x11.close();
                                 }
                             }
                             Shortcut::Fullscreen => {

@@ -145,7 +145,10 @@ impl Server {
         }
         // Consume the event once. A further nested menu needs its own event.
         self.input_authority = None;
-        let Ok(grab) = self.popups.grab_popup(root, popup, &self.seat, serial) else {
+        let Ok(grab) = self
+            .popups
+            .grab_popup(root.into(), popup, &self.seat, serial)
+        else {
             surface.send_popup_done();
             return;
         };

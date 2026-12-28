@@ -6,7 +6,7 @@ use smithay::{
             Format, Fourcc,
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
-        drm::{DrmDevice, DrmDeviceFd, DrmDeviceNotifier, GbmBufferedSurface},
+        drm::{DrmDevice, DrmDeviceFd, DrmDeviceNotifier, GbmBufferedSurface, VrrSupport},
         egl::{EGLContext, EGLDisplay},
         renderer::{Bind, gles::GlesRenderer},
         session::{Session, libseat::LibSeatSession},
@@ -57,11 +57,13 @@ pub(super) struct Scanout {
     pub name: String,
     pub size_mm: (i32, i32),
     pub pending: bool,
+    vrr: bool,
 }
 
 fn find_output(
     fd: &DrmDeviceFd,
     requested: Option<&str>,
+    mode_request: Option<super::modes::RequestedMode>,
 ) -> Result<Option<OutputChoice>, Box<dyn std::error::Error>> {
     let resources = fd.resource_handles()?;
     for &handle in resources.connectors() {
@@ -73,7 +75,7 @@ fn find_output(
         {
             continue;
         }
-        let Some(mode) = super::modes::select(info.modes()) else {
+        let Some(mode) = super::modes::select(info.modes(), mode_request) else {
             continue;
         };
         let mut encoders = info.encoders().to_vec();
@@ -102,6 +104,8 @@ impl Scanout {
         udev: &UdevBackend,
         device: Option<&Path>,
         connector: Option<&str>,
+        mode_request: Option<super::modes::RequestedMode>,
+        vrr: bool,
     ) -> Result<(Self, DrmDeviceNotifier), Box<dyn std::error::Error>> {
         let mut paths: Vec<_> = udev
             .device_list()
@@ -123,8 +127,8 @@ impl Scanout {
         let fd = DrmDeviceFd::new(DeviceFd::from(
             session.open(&path, OFlags::RDWR | OFlags::CLOEXEC | OFlags::NONBLOCK)?,
         ));
-        let (connector, crtc, mode, name) = find_output(&fd, connector)?
-            .ok_or("Selected card has no usable connector, mode and CRTC")?;
+        let (connector, crtc, mode, name) = find_output(&fd, connector, mode_request)?
+            .ok_or(if mode_request.is_some() { "Requested --mode is not advertised by the selected connected output or has no usable CRTC" } else { "Selected card has no usable connector, mode and CRTC" })?;
         let size_mm = fd
             .get_connector(connector, false)?
             .size()
@@ -145,6 +149,7 @@ impl Scanout {
             size_mm,
             buffer: None,
             pending: false,
+            vrr,
         };
         scanout.rebuild()?;
         eprintln!("Native output on {}: {}", path.display(), scanout.name);
@@ -162,12 +167,24 @@ impl Scanout {
             self.gbm.clone(),
             GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
         );
-        self.buffer = Some(GbmBufferedSurface::new(
+        let buffer = GbmBufferedSurface::new(
             surface,
             allocator,
             &[Fourcc::Argb8888, Fourcc::Xrgb8888],
             self.formats.iter().copied(),
-        )?);
+        )?;
+        if self.vrr {
+            if matches!(
+                buffer.vrr_supported(self.connector)?,
+                VrrSupport::NotSupported
+            ) {
+                return Err(
+                    "Requested --vrr on, but selected connector/CRTC does not support VRR".into(),
+                );
+            }
+            buffer.use_vrr(true)?;
+        }
+        self.buffer = Some(buffer);
         self.pending = false;
         Ok(())
     }

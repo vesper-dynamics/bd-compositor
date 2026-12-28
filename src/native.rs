@@ -35,6 +35,8 @@ pub struct Config {
     device: Option<PathBuf>,
     connector: Option<String>,
     launch: LaunchConfig,
+    mode: Option<modes::RequestedMode>,
+    vrr: bool,
 }
 impl Config {
     /// Parse native options and literal program arguments without opening devices.
@@ -53,7 +55,11 @@ impl Config {
                 "--connector" if config.connector.is_none() && !pair[1].is_empty() => {
                     config.connector = Some(pair[1].clone())
                 }
-                "--device" | "--connector" => {
+                "--mode" if config.mode.is_none() => {
+                    config.mode = Some(modes::RequestedMode::parse(&pair[1])?)
+                }
+                "--vrr" if pair[1] == "on" && !config.vrr => config.vrr = true,
+                "--device" | "--connector" | "--mode" | "--vrr" => {
                     return Err("duplicate or empty native output option");
                 }
                 _ => launch.extend_from_slice(pair),
@@ -88,6 +94,8 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         &udev,
         config.device.as_deref(),
         config.connector.as_deref(),
+        config.mode,
+        config.vrr,
     )?;
     let mode = smithay::output::Mode::from(scanout.mode);
     let (mut display, mut server) = Server::with_output(
@@ -195,6 +203,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }
     })?;
     let mut children = Children::default();
+    let mut xevents: Option<crate::xwayland::XEvents> = None;
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
         event_loop.dispatch(Duration::ZERO, &mut runtime)?;
         if runtime.stop
@@ -218,8 +227,21 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "Ctrl+Alt+Esc exits; Ctrl+Alt+F1..F12 requests VT switching. No clients unless explicitly requested."
         );
+        xevents = crate::xwayland::start(&mut display, &mut runtime.server)?;
+        event_loop.dispatch(Duration::ZERO, &mut runtime)?;
+        if runtime.stop
+            || !runtime.active
+            || !runtime.session.is_active()
+            || interrupted.load(Ordering::Relaxed)
+        {
+            return Err("Native seat became inactive before shell startup".into());
+        }
         if let Some(control) = control.as_ref() {
-            shell_child = runtime.server.launch_config.start_shell(socket, control)?;
+            shell_child = runtime.server.launch_config.start_shell(
+                socket,
+                control,
+                runtime.server.x11.display.as_deref(),
+            )?;
         }
         while !runtime.stop && !runtime.server.native_exit && !interrupted.load(Ordering::Relaxed) {
             event_loop.dispatch(Duration::from_millis(4), &mut runtime)?;
@@ -236,6 +258,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 runtime.server.insert_client(stream)?;
             }
             display.dispatch_clients(&mut runtime.server)?;
+            crate::xwayland::dispatch(&mut xevents, &mut runtime.server)?;
             runtime.server.refresh();
             children.reap();
             if let Some(child) = shell_child.as_mut()
@@ -286,6 +309,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         let _ = child.wait();
     }
     children.stop();
+    drop(xevents);
     // Drop DRM/GBM while the seat notifier still owns the session.
     if !runtime.session.is_active() && runtime.active {
         runtime.pause();

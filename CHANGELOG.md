@@ -14,3 +14,6 @@
 - Added opt-in one-shot wlr-screencopy v1 using bounded offscreen rendering, checked ARGB8888 SHM and optional cursor. Real isolated synthetic client verified exact full and cropped capture.
 
 - Explicit shell-only media key routing with bounded, expiring, one-shot events over the authenticated control channel; cleared on VT/focus loss.
+
+- Explicit native advertised mode selection with whole/fractional refresh matching and opt-in KMS VRR property support. No implicit fallback on unsupported requests.
+- Opt-in rootless XWayland server, shared X11/Wayland window scene and actual X11 keyboard focus, task/workspace operations, isolated display allocation and graceful cleanup. Private namespace virtual smoke passed; native hardware, mixed X11/Wayland selection and games remain unverified.

@@ -43,10 +43,14 @@ impl CompositorHandler for Server {
         &mut self.compositor
     }
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        &client
-            .get_data::<ClientState>()
-            .expect("registered client")
-            .compositor_state
+        if let Some(data) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
+            &data.compositor_state
+        } else {
+            &client
+                .get_data::<ClientState>()
+                .expect("registered client")
+                .compositor_state
+        }
     }
     fn commit(&mut self, surface: &WlSurface) {
         self.commit_drag_icon(surface);
@@ -259,22 +263,30 @@ impl ShmHandler for Server {
 }
 impl OutputHandler for Server {}
 impl SeatHandler for Server {
-    type KeyboardFocus = WlSurface;
+    type KeyboardFocus = crate::focus::KeyboardFocus;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
     fn seat_state(&mut self) -> &mut SeatState<Self> {
         &mut self.seats
     }
-    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&crate::focus::KeyboardFocus>) {
+        let focused = focused.map(crate::focus::KeyboardFocus::surface);
         let root = focused.map(|surface| self.root_surface(surface));
         for window in &self.windows {
-            if let Some(top) = window.window.toplevel() {
+            if let Some(focus) = crate::focus::KeyboardFocus::from_window(&window.window)
+                && !window
+                    .window
+                    .x11_surface()
+                    .is_some_and(|x11| x11.is_override_redirect())
+            {
                 window
                     .window
-                    .set_activated(root.as_ref() == Some(top.wl_surface()));
-                if top.is_initial_configure_sent() {
-                    top.send_pending_configure();
-                }
+                    .set_activated(root.as_ref() == Some(focus.surface()));
+            }
+            if let Some(top) = window.window.toplevel()
+                && top.is_initial_configure_sent()
+            {
+                top.send_pending_configure();
             }
         }
         self.selection_focus(seat, focused);

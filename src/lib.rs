@@ -2,6 +2,7 @@
 //! never a login-session installer, with no automatic client launches.
 #![deny(missing_docs)]
 mod control;
+mod focus;
 mod input;
 pub mod launch;
 mod media_keys;
@@ -17,6 +18,7 @@ pub mod server;
 mod toplevels;
 mod window_state;
 mod workspaces;
+mod xwayland;
 
 #[cfg(test)]
 #[path = "tests/protocol.rs"]

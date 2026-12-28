@@ -35,6 +35,7 @@ pub struct Server {
     pub(crate) data_drag: Option<crate::selection::DataDrag>,
     pub(crate) capture: crate::screencopy::CaptureState,
     pub(crate) media_keys: crate::media_keys::MediaKeys,
+    pub(crate) x11: crate::xwayland::XRuntime,
     pub(crate) seat: Seat<Self>,
     pub(crate) output: Output,
     pub(crate) space: Space<Window>,
@@ -133,6 +134,7 @@ impl Server {
             data_drag: None,
             capture: Default::default(),
             media_keys: Default::default(),
+            x11: Default::default(),
             seat,
             output,
             space,
@@ -241,9 +243,8 @@ impl Server {
             .iter()
             .map(|entry| &entry.window)
             .find(|window| {
-                window
-                    .toplevel()
-                    .is_some_and(|top| top.wl_surface() == surface)
+                use smithay::wayland::seat::WaylandFocus;
+                window.wl_surface().as_deref() == Some(surface)
             })
             .cloned()
     }

@@ -39,7 +39,7 @@ impl Server {
         let next_focus = self.workspace_focus[next]
             .clone()
             .filter(|window| self.space.element_location(window).is_some())
-            .or_else(|| self.space.elements().last().cloned());
+            .or_else(|| self.topmost_window());
         if let Some(window) = next_focus {
             self.focus_window(&window);
         } else if let Some(keyboard) = self.seat.get_keyboard() {
@@ -60,7 +60,7 @@ impl Server {
                 self.space.unmap_elem(&window);
                 self.input_authority = None;
                 self.finish_drag();
-                if let Some(next) = self.space.elements().last().cloned() {
+                if let Some(next) = self.topmost_window() {
                     self.focus_window(&next);
                 } else if let Some(keyboard) = self.seat.get_keyboard() {
                     keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());

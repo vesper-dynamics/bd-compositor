@@ -25,11 +25,13 @@ Keep small focused modules, forbid local unsafe code where possible, and run scr
 
 - [x] Focus-scoped clipboard and primary selection, client data drag with origin authorization, drag icon composition, cancellation on focus/VT loss; private two-client transfer test.
 - [x] Explicit opt-in one-shot wlr-screencopy v1 (full/region/optional cursor), private virtual KWin pixel-accurate test.
-- [ ] Real toolkit/file-manager drag and clipboard testing, physical capture, XWayland and screen locking.
+- [x] Explicit XWayland rootless X server, X11 window mapping, real X keyboard focus and task/workspace controls verified in private virtual smoke.
+- [ ] Real toolkit/file-manager drag and clipboard testing, mixed X11/Wayland selection, physical capture, X11 grab/acceleration/game testing and screen locking.
 
 ## 3. Separate hardware session
 
 - [x] Optional single-output DRM/KMS/GBM/EGL + libinput backend with udev and libseat. Build, guard and selection tests pass.
-- [ ] Test physical single-output rendering, high-refresh mode, input, VT switch away/back, and clean exit; add multi-output layout, HiDPI and configurable modes.
-- [ ] On-demand XWayland, ext-session-lock-v1, independently tested recovery and session script.
+- [ ] Test physical single-output rendering, high-refresh mode, input, VT switch away/back, and clean exit; add multi-output layout, HiDPI and HiDPI.
+- [x] Explicit advertised-output mode request and opt-in KMS VRR property, mode policy tests only.
+- [ ] ext-session-lock-v1, independently tested recovery and session script.
 - [ ] Optional SDDM session entry alongside KDE, only installed when explicitly requested. No automatic changes to default session, display manager, host configuration or boot.

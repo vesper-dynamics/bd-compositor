@@ -6,7 +6,7 @@
 
 The default build runs nested in a normal host window. An optional experimental native DRM/KMS backend runs on a separate foreground Linux text VT. Neither mode installs or replaces the existing login session.
 
-[Run nested](#run) · [Native hardware experiment](#experimental-native-hardware-session) · [Screenshots](#explicit-screenshots) · [Media keys](#media-keys) · [Roadmap](ROADMAP.md)
+[Run nested](#run) · [Native hardware experiment](#experimental-native-hardware-session) · [XWayland](#optional-xwayland) · [Screenshots](#explicit-screenshots) · [Media keys](#media-keys) · [Roadmap](ROADMAP.md)
 
 ## Run
 
@@ -43,9 +43,9 @@ cargo run --locked -- --nested \
   --terminal-program foot
 ```
 
-Programs are literal argv, started only on the deliberate shortcut. The child receives the nested Wayland display and no X11 DISPLAY; application behavior outside the compositor is still its own. No launch shortcuts are enabled by default. Named cursors use the host window's cursor theme; client cursor images are rendered with their hotspots inside the nested scene. No host cursor setting is changed.
+Programs are literal argv, started only on the deliberate shortcut. The child receives the nested Wayland display and no X11 DISPLAY unless XWayland is explicitly enabled; application behavior outside the compositor is still its own. No launch shortcuts are enabled by default. Named cursors use the host window's cursor theme; client cursor images are rendered with their hotspots inside the nested scene. No host cursor setting is changed.
 
-This is a compositor foundation, not an installable greeter session yet. Physical rendering, input/VT recovery, client resize behavior, real menu/grab interaction and client interoperability need manual tests. Multiple outputs, HiDPI, named native cursor themes, session locking and XWayland remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
+This is a compositor foundation, not an installable greeter session yet. Physical rendering, input/VT recovery, client resize behavior, real menu/grab interaction and client interoperability need manual tests. Multiple outputs, HiDPI, named native cursor themes, session locking and expanded XWayland interoperability remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
 
 MIT; Smithay attribution is in docs/SMITHAY-LICENSE.txt.
 
@@ -76,7 +76,15 @@ asks libseat to switch VTs. Switch back to the original Plasma VT after exiting.
 Use `--device /dev/dri/card1 --connector DP-3` to choose an explicitly
 connected output, if needed (names vary by machine). The compositor discovers
 seat-owned cards through udev and selects one connected monitor, its preferred
-resolution and highest advertised refresh at that resolution. Other connectors
+resolution and highest advertised refresh at that resolution. To require the
+advertised 3440×1440 nominal 144 Hz mode, use `--mode 3440x1440@144`. Whole Hz
+requests choose the closest advertised timing within strictly 0.5 Hz; fractional
+requests (e.g. `--mode 3440x1440@143.970`) require exact millihertz. A missing
+mode is an error, never a silent resolution/refresh fallback. Add `--vrr on`
+to request the KMS adaptive-sync property if the selected connector/CRTC
+reports support; unsupported hardware fails clearly. This is property enablement,
+not yet application-paced adaptive frame scheduling or validated FreeSync behavior.
+Other connectors
 on that card are not enabled in the native session. The Wayland output
 advertises the actual KMS mode and physical size. Rendering uses GBM/EGL with
 page-flip pacing; relative and absolute pointer input and keyboard use libinput.
@@ -96,8 +104,46 @@ KWin smoke tests pass. No physical KMS mode, input or VT switch was exercised
 during development. Treat the first hardware run as an experiment (one
 display, scale 1, software fallback cursor). Test terminal drawing, pointer,
 keyboard, switch away/back, then clean exit to text and Plasma before adding a
-greeter entry. Screen locking, multi-monitor layout and XWayland are not yet
-implemented.
+greeter entry. Screen locking and multi-monitor layout are not yet implemented. Physical XWayland/VRR behavior is unverified.
+
+## Optional XWayland
+
+Install the distro's XWayland runtime (Arch: `xorg-xwayland`), then explicitly
+pass `--xwayland on` with either backend. The compositor starts a separate
+rootless X server before the configured shell, prints its new DISPLAY, and
+passes that value only to explicitly started children. Without the flag,
+DISPLAY is removed and the X server is not started. Host XAUTHORITY is not
+inherited by launched clients. The X server never uses the host Wayland socket
+or the host DISPLAY; it is connected by a private compositor socket pair.
+
+```sh
+cargo run --locked -- --nested --xwayland on
+# In another terminal, substitute the printed high display number, not the host DISPLAY.
+DISPLAY=:NUMBER xmessage 'Baby Dragon X11'
+```
+
+Managed X11 windows use the same compositor scene, foreign-toplevel list,
+keyboard focus, workspace and minimize/restore policies as native Wayland
+windows. Move, resize, maximize, fullscreen, snap, close and override-redirect
+surfaces have initial support; mixed X11/Wayland selection transfer, X11 grabs,
+games/Steam, acceleration and real toolkit interoperability are not verified
+or complete. X11 clients on one X display can inspect each other; it is not a
+security sandbox. The display is randomly selected in :64..:127 from slots
+without any existing lock, filesystem socket or visible abstract socket.
+Smithay's underlying reservation is not atomic with the preflight, so a
+concurrent unrelated X server claiming that same slot remains a residual
+race. Do not run XWayland in a process/container namespace sharing another
+desktop's X socket directory without separate mount/network isolation.
+The new filesystem socket is restricted to mode 0600 (no abstract listener).
+Startup failure or X server disconnect exits the explicitly enabled session;
+there is no host display fallback.
+
+`./scripts/xwayland-smoke` requires unprivileged user/mount/network namespaces
+and a virtual KWin with XWayland tools. It creates an entirely private /tmp,
+HOME, runtime, network namespace, D-Bus and software-rendered nested display;
+it fails if this isolation cannot be established. A real X11 client verifies
+mapping, actual X keyboard focus, minimize/restore, workspace switching, and
+socket/lock removal at graceful shutdown.
 
 ## Cooperating shell with live task controls
 

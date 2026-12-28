@@ -27,12 +27,26 @@ fn metadata(top: &ToplevelSurface) -> (String, String) {
 }
 impl Server {
     pub(crate) fn update_toplevel(&mut self, window: &Window) {
-        let Some(top) = window.toplevel() else {
+        use smithay::wayland::seat::WaylandFocus;
+        let Some(surface) = window.wl_surface() else {
             return;
         };
-        let mapped =
-            with_renderer_surface_state(top.wl_surface(), |state| state.buffer().is_some())
-                .unwrap_or(false);
+        let mapped = with_renderer_surface_state(&surface, |state| state.buffer().is_some())
+            .unwrap_or(false);
+        if window
+            .x11_surface()
+            .is_some_and(|x| x.is_override_redirect())
+        {
+            if let Some(entry) = self.windows.iter().find(|e| &e.window == window) {
+                if mapped && entry.workspace == self.workspace {
+                    self.space
+                        .map_element(window.clone(), entry.floating.loc, false);
+                } else {
+                    self.space.unmap_elem(window);
+                }
+            }
+            return;
+        }
         let Some(entry) = self
             .windows
             .iter_mut()
@@ -41,7 +55,13 @@ impl Server {
             return;
         };
         if mapped && entry.handle.is_none() {
-            let (title, app_id) = metadata(top);
+            let (title, app_id) = if let Some(top) = window.toplevel() {
+                metadata(top)
+            } else if let Some(x11) = window.x11_surface() {
+                (x11.title(), x11.class())
+            } else {
+                return;
+            };
             entry.handle = Some(self.toplevels.new_toplevel::<Self>(title, app_id));
             if !entry.minimized && entry.workspace == self.workspace {
                 self.space
@@ -76,7 +96,7 @@ impl Server {
     }
     pub(crate) fn clear_focus_if_hidden(&mut self, window: &Window) {
         if self.focused_window().as_ref() == Some(window) {
-            if let Some(next) = self.space.elements().last().cloned() {
+            if let Some(next) = self.topmost_window() {
                 self.focus_window(&next);
             } else if let Some(keyboard) = self.seat.get_keyboard() {
                 keyboard.set_focus(self, None, smithay::utils::SERIAL_COUNTER.next_serial());
