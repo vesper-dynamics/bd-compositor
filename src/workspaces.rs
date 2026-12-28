@@ -7,6 +7,7 @@ impl Server {
         if next >= self.workspace_focus.len() || next == self.workspace {
             return;
         }
+        self.cancel_data_drag(0);
         if let Some(focused) = self.focused_window() {
             self.workspace_focus[self.workspace] = Some(focused);
         }
@@ -49,6 +50,7 @@ impl Server {
         if next >= self.workspace_focus.len() || next == self.workspace {
             return;
         }
+        self.cancel_data_drag(0);
         if let Some(window) = self.focused_window() {
             self.remember_floating(&window);
             if let Some(entry) = self.windows.iter_mut().find(|entry| entry.window == window) {

@@ -15,7 +15,7 @@ use smithay::{
         compositor::{CompositorClientState, CompositorState},
         dmabuf::{DmabufState, ImportNotifier},
         output::OutputManagerState,
-        selection::data_device::DataDeviceState,
+        selection::{data_device::DataDeviceState, primary_selection::PrimarySelectionState},
         shell::{wlr_layer::WlrLayerShellState, xdg::XdgShellState},
         shm::ShmState,
     },
@@ -31,6 +31,8 @@ pub struct Server {
     pub(crate) shm: ShmState,
     pub(crate) seats: SeatState<Self>,
     pub(crate) data: DataDeviceState,
+    pub(crate) primary: PrimarySelectionState,
+    pub(crate) data_drag: Option<crate::selection::DataDrag>,
     pub(crate) seat: Seat<Self>,
     pub(crate) output: Output,
     pub(crate) space: Space<Window>,
@@ -103,6 +105,7 @@ impl Server {
         seat.add_keyboard(Default::default(), 200, 25)?;
         seat.add_pointer();
         let data = DataDeviceState::new::<Self>(&dh);
+        let primary = PrimarySelectionState::new::<Self>(&dh);
         let _output_manager = OutputManagerState::new_with_xdg_output::<Self>(&dh);
         let output = Output::new(
             name.into(),
@@ -124,6 +127,8 @@ impl Server {
             shm,
             seats,
             data,
+            primary,
+            data_drag: None,
             seat,
             output,
             space,
@@ -208,6 +213,7 @@ impl Server {
     }
 
     pub(crate) fn refresh(&mut self) {
+        self.refresh_data_drag();
         self.space.refresh();
         self.windows
             .retain(|entry| smithay::utils::IsAlive::alive(&entry.window));

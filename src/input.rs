@@ -49,6 +49,7 @@ impl Drag {
 }
 enum Shortcut {
     Close,
+    CancelDataDrag,
     Fullscreen,
     Cycle,
     SnapLeft,
@@ -98,7 +99,10 @@ impl Server {
         seat: &smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
         serial: Serial,
     ) -> Option<DragStart> {
-        if smithay::input::Seat::<Self>::from_resource(seat)? != self.seat {
+        if self.data_drag.is_some()
+            || self.popup_grab.is_some()
+            || smithay::input::Seat::<Self>::from_resource(seat)? != self.seat
+        {
             return None;
         }
         let pointer = self.seat.get_pointer()?;
@@ -156,7 +160,7 @@ impl Server {
         }
         self.layer_hit(location, &[Layer::Bottom, Layer::Background])
     }
-    fn motion(&mut self, location: Point<f64, Logical>, time: u32) {
+    pub(crate) fn motion(&mut self, location: Point<f64, Logical>, time: u32) {
         let pointer = self.seat.get_pointer().expect("registered nested pointer");
         if let Some(drag) = &self.drag {
             if pointer.is_grabbed() && drag.window().alive() {
@@ -219,6 +223,39 @@ impl Server {
         );
         pointer.frame(self);
     }
+    pub(crate) fn button(&mut self, button: u32, state: ButtonState, time: u32) {
+        let pointer = self.seat.get_pointer().expect("registered nested pointer");
+        let serial = SERIAL_COUNTER.next_serial();
+        if state == ButtonState::Pressed
+            && !pointer.is_grabbed()
+            && let Some(hit) = self.hit(pointer.current_location())
+        {
+            if let Some(window) = hit.window {
+                self.focus_window(&window);
+            } else if let Some(focus) = hit.keyboard {
+                self.seat
+                    .get_keyboard()
+                    .expect("registered nested keyboard")
+                    .set_focus(self, Some(focus), serial);
+            }
+        }
+        if state == ButtonState::Pressed {
+            self.note_input(serial, pointer.current_focus());
+        }
+        pointer.button(
+            self,
+            &ButtonEvent {
+                button,
+                state,
+                serial,
+                time,
+            },
+        );
+        pointer.frame(self);
+        if !pointer.is_grabbed() {
+            self.finish_drag();
+        }
+    }
     pub(crate) fn input<B: InputBackend>(
         &mut self,
         event: InputEvent<B>,
@@ -278,6 +315,13 @@ impl Server {
                                 server.intercepted.insert(key);
                                 return FilterResult::Intercept(action);
                             }
+                        }
+                        if server.data_drag.is_some() {
+                            if handle.modified_sym().raw() == keysyms::KEY_Escape {
+                                server.intercepted.insert(key);
+                                return FilterResult::Intercept(Some(Shortcut::CancelDataDrag));
+                            }
+                            return FilterResult::Forward;
                         }
                         if grabbed {
                             return FilterResult::Forward;
@@ -342,6 +386,10 @@ impl Server {
                     self.note_input(serial, focus);
                 }
                 if let Some(action) = result.flatten() {
+                    if matches!(action, Shortcut::CancelDataDrag) {
+                        self.cancel_data_drag(event.time_msec());
+                        return;
+                    }
                     #[cfg(feature = "drm")]
                     match action {
                         Shortcut::NativeExit => {
@@ -382,7 +430,10 @@ impl Server {
                             Shortcut::SnapRight => self.place(&window, Placement::Right),
                             Shortcut::Maximize => self.place(&window, Placement::Maximized),
                             Shortcut::Minimize => self.minimize(&window),
-                            Shortcut::Cycle | Shortcut::Workspace(_, _) | Shortcut::Launch(_) => {}
+                            Shortcut::Cycle
+                            | Shortcut::Workspace(_, _)
+                            | Shortcut::Launch(_)
+                            | Shortcut::CancelDataDrag => {}
                             #[cfg(feature = "drm")]
                             Shortcut::NativeExit | Shortcut::NativeVt(_) => {}
                         }
@@ -406,37 +457,7 @@ impl Server {
                 self.motion(event.position_transformed(size), event.time_msec())
             }
             InputEvent::PointerButton { event } => {
-                let pointer = self.seat.get_pointer().expect("registered nested pointer");
-                let serial = SERIAL_COUNTER.next_serial();
-                if event.state() == ButtonState::Pressed
-                    && !pointer.is_grabbed()
-                    && let Some(hit) = self.hit(pointer.current_location())
-                {
-                    if let Some(window) = hit.window {
-                        self.focus_window(&window);
-                    } else if let Some(focus) = hit.keyboard {
-                        self.seat
-                            .get_keyboard()
-                            .expect("registered nested keyboard")
-                            .set_focus(self, Some(focus), serial);
-                    }
-                }
-                if event.state() == ButtonState::Pressed {
-                    self.note_input(serial, pointer.current_focus());
-                }
-                pointer.button(
-                    self,
-                    &ButtonEvent {
-                        button: event.button_code(),
-                        state: event.state(),
-                        serial,
-                        time: event.time_msec(),
-                    },
-                );
-                pointer.frame(self);
-                if !pointer.is_grabbed() {
-                    self.finish_drag();
-                }
+                self.button(event.button_code(), event.state(), event.time_msec())
             }
             InputEvent::PointerAxis { event } => {
                 let pointer = self.seat.get_pointer().expect("registered nested pointer");

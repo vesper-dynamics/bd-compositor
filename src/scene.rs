@@ -8,9 +8,9 @@ use smithay::{
         sync::SyncPoint,
         utils::draw_render_elements,
     },
-    desktop::layer_map_for_output,
+    desktop::{layer_map_for_output, utils::send_frames_surface_tree},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
-    utils::{Physical, Rectangle, Size, Transform},
+    utils::{IsAlive, Physical, Rectangle, Size, Transform},
     wayland::compositor::with_states,
 };
 use std::time::Duration;
@@ -39,6 +39,16 @@ pub(crate) fn render(
             .space
             .render_elements_for_output(renderer, &server.output, 1.0)?
     };
+    if let Some(drag) = &server.data_drag
+        && let Some(icon) = drag.icon.as_ref().filter(|icon| icon.alive())
+        && let Some(pointer) = server.seat.get_pointer()
+    {
+        let location =
+            (pointer.current_location() + drag.offset.to_f64()).to_physical_precise_round(1.0);
+        let icon_elements =
+            render_elements_from_surface_tree(renderer, icon, location, 1.0, 1.0, Kind::Cursor);
+        elements.splice(0..0, icon_elements);
+    }
     if let CursorImageStatus::Surface(surface) = cursor
         && let Some(pointer) = server.seat.get_pointer()
     {
@@ -80,6 +90,25 @@ pub(crate) fn render(
 }
 
 pub(crate) fn frame_callbacks(server: &Server, time: Duration, interval: Duration) {
+    let cursor_surface = match &server.cursor {
+        CursorImageStatus::Surface(surface) => Some(surface),
+        _ => None,
+    };
+    for surface in [
+        cursor_surface,
+        server
+            .data_drag
+            .as_ref()
+            .and_then(|drag| drag.icon.as_ref()),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|surface| surface.alive())
+    {
+        send_frames_surface_tree(surface, &server.output, time, Some(interval), |_, _| {
+            Some(server.output.clone())
+        });
+    }
     for window in server.space.elements() {
         window.send_frame(&server.output, time, Some(interval), |_, _| {
             Some(server.output.clone())

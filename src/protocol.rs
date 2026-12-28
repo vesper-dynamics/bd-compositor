@@ -7,18 +7,18 @@ use crate::{
 };
 use smithay::{
     backend::{allocator::dmabuf::Dmabuf, renderer::utils::on_commit_buffer_handler},
-    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_layer_shell,
-    delegate_output, delegate_seat, delegate_shm, delegate_xdg_shell,
+    delegate_compositor, delegate_dmabuf, delegate_layer_shell, delegate_output, delegate_seat,
+    delegate_shm, delegate_xdg_shell,
     desktop::{LayerSurface as DesktopLayer, PopupKind, Window, layer_map_for_output},
     input::{Seat, SeatHandler, SeatState},
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
-            Client, Resource,
+            Client,
             protocol::{wl_buffer, wl_output, wl_seat, wl_surface::WlSurface},
         },
     },
-    utils::{IsAlive, Serial},
+    utils::Serial,
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -27,13 +27,6 @@ use smithay::{
         },
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
-        selection::{
-            SelectionHandler,
-            data_device::{
-                ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
-                set_data_device_focus,
-            },
-        },
         shell::{
             wlr_layer::{Layer, LayerSurface, WlrLayerShellHandler, WlrLayerShellState},
             xdg::{PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState},
@@ -41,7 +34,6 @@ use smithay::{
         shm::{ShmHandler, ShmState},
     },
 };
-use std::os::fd::OwnedFd;
 
 impl BufferHandler for Server {
     fn buffer_destroyed(&mut self, _: &wl_buffer::WlBuffer) {}
@@ -57,6 +49,7 @@ impl CompositorHandler for Server {
             .compositor_state
     }
     fn commit(&mut self, surface: &WlSurface) {
+        self.commit_drag_icon(surface);
         on_commit_buffer_handler::<Self>(surface);
         self.popups.commit(surface);
         if !is_sync_subsurface(surface) {
@@ -284,29 +277,11 @@ impl SeatHandler for Server {
                 }
             }
         }
-        set_data_device_focus(
-            &self.dh,
-            seat,
-            focused
-                .filter(|surface| surface.alive())
-                .and_then(Resource::client),
-        );
+        self.selection_focus(seat, focused);
     }
     fn cursor_image(&mut self, _: &Seat<Self>, status: smithay::input::pointer::CursorImageStatus) {
         self.cursor = status;
     }
-}
-impl SelectionHandler for Server {
-    type SelectionUserData = ();
-}
-impl DataDeviceHandler for Server {
-    fn data_device_state(&self) -> &DataDeviceState {
-        &self.data
-    }
-}
-impl ClientDndGrabHandler for Server {}
-impl ServerDndGrabHandler for Server {
-    fn send(&mut self, _: String, _: OwnedFd, _: Seat<Self>) {}
 }
 delegate_compositor!(Server);
 delegate_xdg_shell!(Server);
@@ -314,6 +289,5 @@ delegate_layer_shell!(Server);
 delegate_output!(Server);
 delegate_shm!(Server);
 delegate_seat!(Server);
-delegate_data_device!(Server);
 
 delegate_dmabuf!(Server);

@@ -21,6 +21,11 @@ Keep small focused modules, forbid local unsafe code where possible, and run scr
 - [ ] Isolated clock/date/calendar, audio (PipeWire/WirePlumber), network (NetworkManager), power/session (logind/UPower), tray (SNI) adapters. Effects require deliberate user action.
 - [ ] Real compositor focus and cooperating app semantic events feed bd-collaboration and bd-context; no duplicate history or ambient capture.
 
+## Wayland interoperability
+
+- [x] Focus-scoped clipboard and primary selection, client data drag with origin authorization, drag icon composition, cancellation on focus/VT loss; private two-client transfer test.
+- [ ] Real toolkit/file-manager drag and clipboard testing, XWayland and screenshot protocol.
+
 ## 3. Separate hardware session
 
 - [x] Optional single-output DRM/KMS/GBM/EGL + libinput backend with udev and libseat. Build, guard and selection tests pass.

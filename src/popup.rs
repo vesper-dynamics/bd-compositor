@@ -103,6 +103,10 @@ impl Server {
         seat: &WlSeat,
         serial: Serial,
     ) {
+        if self.data_drag.is_some() {
+            surface.send_popup_done();
+            return;
+        }
         let popup = PopupKind::Xdg(surface.clone());
         let Ok(root) = find_popup_root_surface(&popup) else {
             surface.send_popup_done();

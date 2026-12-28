@@ -55,6 +55,7 @@ impl Server {
         }
     }
     pub(crate) fn place(&mut self, window: &Window, next: Placement) {
+        self.cancel_data_drag(0);
         self.remember_floating(window);
         let stacking: Vec<_> = self.space.elements().cloned().collect();
         let Some(entry) = self
@@ -173,6 +174,7 @@ impl Server {
         self.window_for(&self.root_surface(&surface))
     }
     pub(crate) fn focus_window(&mut self, window: &Window) {
+        self.cancel_data_drag(0);
         if let Some(entry) = self
             .windows
             .iter_mut()
@@ -201,6 +203,7 @@ impl Server {
         }
     }
     pub(crate) fn minimize(&mut self, window: &Window) {
+        self.cancel_data_drag(0);
         self.remember_floating(window);
         if let Some(entry) = self
             .windows

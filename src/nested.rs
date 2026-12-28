@@ -68,6 +68,8 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
             events.dispatch_new_events(|event| match event {
                 WinitEvent::Resized { size, .. } => server.resize((size.w, size.h).into()),
                 WinitEvent::Input(event) => server.input(event, (size.w, size.h).into()),
+                WinitEvent::Focus(false) =>
+                    server.cancel_data_drag(start.elapsed().as_millis() as u32),
                 WinitEvent::Redraw => redraw = true,
                 WinitEvent::CloseRequested => closing = true,
                 _ => {}

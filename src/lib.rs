@@ -10,6 +10,7 @@ pub mod nested;
 mod popup;
 mod protocol;
 mod scene;
+mod selection;
 pub mod server;
 mod toplevels;
 mod window_state;
@@ -18,3 +19,7 @@ mod workspaces;
 #[cfg(test)]
 #[path = "tests/protocol.rs"]
 mod protocol_test;
+
+#[cfg(test)]
+#[path = "tests/selection.rs"]
+mod selection_test;

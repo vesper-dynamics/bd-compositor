@@ -15,7 +15,7 @@ The compositor prints its private Wayland socket name. From another terminal, ru
 ## What exists
 
 - Nested Smithay/winit output, software shared-memory buffers, and validated DMA-BUF imports when the renderer exposes formats.
-- XDG toplevels and popups, WLR layer shell, output and seat globals, clipboard/data-device protocol.
+- XDG toplevels and popups, WLR layer shell, output and seat globals, focus-scoped clipboard, primary selection (middle click), and drag-and-drop. Clipboard payloads pass directly between clients within the Baby Dragon display; there is no host clipboard bridge. A private two-client protocol test verifies exact data transfer, rejected cross-client requests and negotiated drop cancellation.
 - Keyboard and pointer routing, explicit click focus, validated move/resize requests, maximize/restore, fullscreen, snap, minimize/restore and four virtual workspaces.
 - XDG popup position constraints and Smithay popup grabs authorized by a fresh matching seat event.
 - Read-only ext-foreign-toplevel-list-v1: mapped window titles and application IDs for clients on the private nested display. The standard protocol is read-only; an explicitly spawned cooperating shell can additionally use the opt-in private control channel.

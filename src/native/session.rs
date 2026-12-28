@@ -37,6 +37,8 @@ impl Runtime {
         self.server.native_vt = None;
 
         self.pending_since = None;
+        self.server
+            .cancel_data_drag(self.start.elapsed().as_millis() as u32);
         let serial = SERIAL_COUNTER.next_serial();
         let time = self.start.elapsed().as_millis() as u32;
         if let Some(mut grab) = self.server.popup_grab.take() {
