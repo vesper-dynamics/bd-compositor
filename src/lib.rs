@@ -15,6 +15,7 @@ mod scene;
 mod screencopy;
 mod selection;
 pub mod server;
+mod session_lock;
 mod toplevels;
 mod window_state;
 mod workspaces;
@@ -27,3 +28,7 @@ mod protocol_test;
 #[cfg(test)]
 #[path = "tests/selection.rs"]
 mod selection_test;
+
+#[cfg(test)]
+#[path = "tests/session_lock.rs"]
+mod lock_test;

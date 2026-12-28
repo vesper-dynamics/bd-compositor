@@ -50,7 +50,11 @@ impl Server {
     fn valid_data_drag(&self, origin: &WlSurface, serial: Serial) -> bool {
         // Smithay checks the grab serial; additionally require that the serial
         // belongs to the same surface tree/client and not another active grab.
-        if self.data_drag.is_some() || self.drag.is_some() || self.popup_grab.is_some() {
+        if self.lock.active()
+            || self.data_drag.is_some()
+            || self.drag.is_some()
+            || self.popup_grab.is_some()
+        {
             return false;
         }
         let Some(pointer) = self.seat.get_pointer() else {

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Real client and private socketpair only. Never open a host display, DRM, PAM
+# or actual account. Presentation is simulated inside the dedicated test.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
+locker_target=$(realpath -m "${CARGO_TARGET_DIR:-../bd-lock/target}")
+(cd ../bd-lock && CARGO_TARGET_DIR="$locker_target" cargo build --locked)
+BD_LOCK_PROBE="$locker_target/debug/bd-lock" CARGO_TARGET_DIR="$target" cargo test --locked --lib -- --ignored --exact lock_test::external_probe --nocapture

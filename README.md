@@ -200,3 +200,14 @@ most once over its authenticated local control socket. No D-Bus, player,
 shell command or host session is accessed by the compositor itself. Nested
 host shortcuts may intercept hardware keys; native physical input still
 requires a manual test.
+
+### Session lock foundation (development tests only)
+
+The compositor contains an ext-session-lock-v1 protocol/state foundation,
+verified with private client sockets, but neither nested nor DRM mode
+advertises this global. A host commit/frame callback alone is not proof
+of actual opaque-frame presentation; this must be solved before activation.
+The optional sibling [bd-lock](https://github.com/vesper-dynamics/bd-lock)
+probe runs only as part of the private test:
+`./scripts/lock-protocol-smoke`. There is no real authentication or production
+screen-lock guarantee. See [HANDOFF](HANDOFF.md).

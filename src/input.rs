@@ -100,7 +100,8 @@ impl Server {
         seat: &smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
         serial: Serial,
     ) -> Option<DragStart> {
-        if self.data_drag.is_some()
+        if self.lock.active()
+            || self.data_drag.is_some()
             || self.popup_grab.is_some()
             || smithay::input::Seat::<Self>::from_resource(seat)? != self.seat
         {
@@ -158,6 +159,14 @@ impl Server {
         }
     }
     fn hit(&self, location: Point<f64, Logical>) -> Option<Hit> {
+        if self.lock.active() {
+            return self.lock_hit(location).map(|(surface, origin)| Hit {
+                surface,
+                origin: origin.to_f64(),
+                keyboard: self.lock.surface().cloned(),
+                window: None,
+            });
+        }
         if let Some(window) = self.fullscreen_window() {
             let origin = self.space.element_location(&window)? - window.geometry().loc;
             return window
@@ -264,6 +273,12 @@ impl Server {
         pointer.frame(self);
     }
     pub(crate) fn button(&mut self, button: u32, state: ButtonState, time: u32) {
+        if state == ButtonState::Pressed {
+            self.lock_buttons.insert(button);
+        } else {
+            self.lock_buttons.remove(&button);
+        }
+
         let pointer = self.seat.get_pointer().expect("registered nested pointer");
         let serial = SERIAL_COUNTER.next_serial();
         if state == ButtonState::Pressed
@@ -279,7 +294,7 @@ impl Server {
                     .set_focus(self, Some(focus.into()), serial);
             }
         }
-        if state == ButtonState::Pressed {
+        if !self.lock.active() && state == ButtonState::Pressed {
             self.note_input(serial, pointer.current_focus());
         }
         pointer.button(
@@ -324,6 +339,9 @@ impl Server {
                         }
                         if !pressed && server.intercepted.remove(&key) {
                             return FilterResult::Intercept(None);
+                        }
+                        if server.lock.active() {
+                            return FilterResult::Forward;
                         }
                         if !pressed {
                             return FilterResult::Forward;
@@ -437,7 +455,7 @@ impl Server {
                         }
                     },
                 );
-                if pressed && result.is_none() {
+                if !self.lock.active() && pressed && result.is_none() {
                     self.note_input(serial, focus.map(Into::into));
                 }
                 if let Some(action) = result.flatten() {

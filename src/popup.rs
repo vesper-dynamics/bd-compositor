@@ -103,7 +103,7 @@ impl Server {
         seat: &WlSeat,
         serial: Serial,
     ) {
-        if self.data_drag.is_some() {
+        if self.lock.active() || self.data_drag.is_some() {
             surface.send_popup_done();
             return;
         }

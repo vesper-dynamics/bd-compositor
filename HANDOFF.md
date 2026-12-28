@@ -17,3 +17,28 @@ Screenshot milestone: explicit opt-in wlr-screencopy v1 via --screencopy on, abs
 Media keys: opt-in --media-keys on requires a cooperating shell, routes new hardware media presses through authenticated poll_media, and rejects unauthorized or repeated consumption in tests. No player or D-Bus dependency in compositor. Native physical keys remain unverified.
 
 Mode/XWayland milestone: explicit --mode WIDTHxHEIGHT@HZ and --vrr on build and pass native policy tests. XWayland is explicit --xwayland on; compiled into the compositor, separate high-number local display, actual X11 focus and window management. The final real X11 smoke runs in separate mount/network namespaces, private /tmp, virtual KWin and software rendering, verifies X11 mapping, actual keyboard focus, minimize/restore, workspace switch, and socket/lock cleanup on graceful exit. Physical native rendering, VRR, accelerated XWayland and games remain untested. Mixed X11/Wayland selection bridge is not implemented. Earlier development smoke exposed Smithay's stale-PID lock reclaim on shared host X paths; allocation now randomly chooses :64..:127 and rejects any pre-existing lock/socket or visible abstract socket, including allegedly stale paths. Shared namespaces are not a supported isolated testing environment; the final smoke requires private mount/network namespaces.
+
+Session-lock foundation (private protocol tests only): dedicated authorized
+client, single-output configure/ack, mapped lock-surface renderer path over
+opaque black, input/focus/control/drag guards, authorized unlock and abandoned
+lock fail-closed state. The protocol is **not advertised by either runtime
+backend**. In its private test configuration, clipboard/primary-selection and
+foreign-toplevel discovery are absent from startup to prevent stale offer or
+metadata leakage; normal desktop globals and behavior are unchanged.
+Eight private real-client tests cover the presentation gate (simulated by
+the harness), invalid/duplicate/premature unlock, disconnect, configuration
+serial and pre-ack/null-buffer errors, and held-input release before exposing
+normal applications. The optional `scripts/lock-protocol-smoke` runs the actual
+bd-lock client over an inherited socketpair with synthetic SHM and simulated
+presentation, confirming authorized unlock and crash abandonment.
+
+A private virtual KWin experiment found the Winit host's second EGL swap could
+block waiting on frame completion before committing the blank frame. A swap or
+wl_surface.frame callback is not proof of presentation, so the experimental
+runtime registration and foreign-display feedback implementation were removed
+rather than weaken acknowledgement semantics. No host screen, system
+configuration, authentication or real credentials were touched. Production
+activation requires proven presentation for every output, native seat/VT loss
+handling, revocable selection offers, explicit trusted locker authorization,
+GPUI lock surfaces, reviewed authentication and recovery. Do not ship or
+configure this probe as a real lock screen.

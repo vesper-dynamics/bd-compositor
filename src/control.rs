@@ -73,6 +73,9 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
     if request.version != 1 || request.token != expected {
         return Response::error("unauthorized");
     }
+    if server.lock.active() {
+        return Response::error("Session locked");
+    }
     if !matches!(request.action, Action::Snapshot | Action::PollMedia)
         && (server
             .seat

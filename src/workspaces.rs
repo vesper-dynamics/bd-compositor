@@ -4,7 +4,7 @@ use crate::{server::Server, window_state::Placement};
 use smithay::utils::{IsAlive, SERIAL_COUNTER};
 impl Server {
     pub(crate) fn switch_workspace(&mut self, next: usize) {
-        if next >= self.workspace_focus.len() || next == self.workspace {
+        if self.lock.active() || next >= self.workspace_focus.len() || next == self.workspace {
             return;
         }
         self.cancel_data_drag(0);

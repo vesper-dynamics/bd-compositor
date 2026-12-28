@@ -36,6 +36,28 @@ pub(crate) fn render(
         draw_drag_icon,
     } = options;
     let damage = Rectangle::from_size(size);
+    if server.lock.active() {
+        let elements: Vec<
+            smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement<GlesRenderer>,
+        > = server
+            .lock
+            .surface()
+            .map(|surface| {
+                render_elements_from_surface_tree(
+                    renderer,
+                    surface,
+                    (0, 0),
+                    1.0,
+                    1.0,
+                    Kind::Unspecified,
+                )
+            })
+            .unwrap_or_default();
+        let mut frame = renderer.render(framebuffer, size, transform)?;
+        frame.clear(Color32F::new(0., 0., 0., 1.), &[damage])?;
+        draw_render_elements(&mut frame, 1.0, &elements, &[damage])?;
+        return Ok(frame.finish()?);
+    }
     let mut elements = if let Some(window) = server.fullscreen_window() {
         let origin =
             server.space.element_location(&window).unwrap_or_default() - window.geometry().loc;
@@ -102,6 +124,14 @@ pub(crate) fn render(
 }
 
 pub(crate) fn frame_callbacks(server: &Server, time: Duration, interval: Duration) {
+    if server.lock.active() {
+        if let Some(surface) = server.lock.surface() {
+            send_frames_surface_tree(surface, &server.output, time, Some(interval), |_, _| {
+                Some(server.output.clone())
+            });
+        }
+        return;
+    }
     let cursor_surface = match &server.cursor {
         CursorImageStatus::Surface(surface) => Some(surface),
         _ => None,

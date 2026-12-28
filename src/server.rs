@@ -33,6 +33,7 @@ pub struct Server {
     pub(crate) data: DataDeviceState,
     pub(crate) primary: PrimarySelectionState,
     pub(crate) data_drag: Option<crate::selection::DataDrag>,
+    pub(crate) lock: crate::session_lock::LockState,
     pub(crate) capture: crate::screencopy::CaptureState,
     pub(crate) media_keys: crate::media_keys::MediaKeys,
     pub(crate) x11: crate::xwayland::XRuntime,
@@ -51,6 +52,7 @@ pub struct Server {
     pub(crate) toplevels: smithay::wayland::foreign_toplevel_list::ForeignToplevelListState,
     pub(crate) cursor: smithay::input::pointer::CursorImageStatus,
     pub(crate) launch_config: crate::launch::LaunchConfig,
+    pub(crate) lock_buttons: std::collections::BTreeSet<u32>,
     pub(crate) pending_launch: Option<crate::launch::LaunchKind>,
     pub(crate) workspace: usize,
     pub(crate) workspace_focus: [Option<Window>; 4],
@@ -133,6 +135,7 @@ impl Server {
             primary,
             data_drag: None,
             capture: Default::default(),
+            lock: Default::default(),
             media_keys: Default::default(),
             x11: Default::default(),
             seat,
@@ -153,6 +156,7 @@ impl Server {
             cursor: smithay::input::pointer::CursorImageStatus::default_named(),
             launch_config: Default::default(),
             pending_launch: None,
+            lock_buttons: Default::default(),
             workspace: 0,
             workspace_focus: Default::default(),
             #[cfg(feature = "drm")]
@@ -197,6 +201,7 @@ impl Server {
         self.output.set_preferred(mode);
         layer_map_for_output(&self.output).arrange();
         self.reflow_windows();
+        self.configure_lock(mode.size.to_logical(1));
     }
 
     // Advertise only formats supported by the actual nested renderer.
@@ -235,6 +240,7 @@ impl Server {
             }
         }
         self.refresh_popup_grab();
+        self.refresh_lock_focus();
         layer_map_for_output(&self.output).cleanup();
     }
 
@@ -253,6 +259,7 @@ impl Server {
 #[derive(Default)]
 pub(crate) struct ClientState {
     pub(crate) compositor_state: CompositorClientState,
+    pub(crate) locker: bool,
 }
 impl ClientData for ClientState {
     fn initialized(&self, _: ClientId) {}

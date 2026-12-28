@@ -55,6 +55,9 @@ impl CompositorHandler for Server {
     fn commit(&mut self, surface: &WlSurface) {
         self.commit_drag_icon(surface);
         on_commit_buffer_handler::<Self>(surface);
+        if self.lock_commit(surface) {
+            return;
+        }
         self.popups.commit(surface);
         if !is_sync_subsurface(surface) {
             let mut root = surface.clone();
@@ -289,10 +292,12 @@ impl SeatHandler for Server {
                 top.send_pending_configure();
             }
         }
-        self.selection_focus(seat, focused);
+        self.selection_focus(seat, if self.lock.active() { None } else { focused });
     }
     fn cursor_image(&mut self, _: &Seat<Self>, status: smithay::input::pointer::CursorImageStatus) {
-        self.cursor = status;
+        if !self.lock.active() {
+            self.cursor = status;
+        }
     }
 }
 delegate_compositor!(Server);

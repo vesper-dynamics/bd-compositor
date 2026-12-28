@@ -188,6 +188,9 @@ impl Server {
         self.window_for(&self.root_surface(surface.surface()))
     }
     pub(crate) fn focus_window(&mut self, window: &Window) {
+        if self.lock.active() {
+            return;
+        }
         if window
             .x11_surface()
             .is_some_and(|x| x.is_override_redirect())
