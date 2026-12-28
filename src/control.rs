@@ -29,6 +29,7 @@ struct Request {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     Snapshot,
+    PollMedia,
     Activate { id: String },
     Minimize { id: String },
     Workspace { index: usize },
@@ -49,6 +50,7 @@ struct Response {
     work_height: i32,
     mapped_layers: usize,
     error: Option<&'static str>,
+    media_keys: Vec<crate::media_keys::MediaKey>,
 }
 impl Response {
     fn error(message: &'static str) -> Self {
@@ -60,6 +62,7 @@ impl Response {
             work_height: 0,
             mapped_layers: 0,
             error: Some(message),
+            media_keys: vec![],
         }
     }
 }
@@ -70,7 +73,7 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
     if request.version != 1 || request.token != expected {
         return Response::error("unauthorized");
     }
-    if !matches!(request.action, Action::Snapshot)
+    if !matches!(request.action, Action::Snapshot | Action::PollMedia)
         && (server
             .seat
             .get_keyboard()
@@ -80,8 +83,13 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         return Response::error("finish current popup first");
     }
     let minimize = matches!(&request.action, Action::Minimize { .. });
+    let media_keys = if matches!(request.action, Action::PollMedia) {
+        server.media_keys.drain()
+    } else {
+        vec![]
+    };
     match request.action {
-        Action::Snapshot => {}
+        Action::Snapshot | Action::PollMedia => {}
         Action::Workspace { index } if index < 4 => server.switch_workspace(index),
         Action::Workspace { .. } => return Response::error("unknown workspace"),
         Action::Activate { id } | Action::Minimize { id } => {
@@ -151,6 +159,7 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         work_height,
         mapped_layers,
         error: None,
+        media_keys,
     }
 }
 struct Pending {
@@ -333,4 +342,39 @@ pub(crate) fn verify_mapped_window_control(server: &mut Server, window: &smithay
     assert!(request(server, "fixture", &action("activate", "fixture")).ok);
     assert_eq!(server.space.element_geometry(window), Some(before));
     assert_eq!(server.focused_window().as_ref(), Some(window));
+}
+
+#[test]
+fn media_delivered_only_to_authorized_poll_once() {
+    let (_, mut server) = Server::new(640, 480).unwrap();
+    server.media_keys.push(crate::media_keys::MediaKey::Next);
+    assert!(
+        !request(
+            &mut server,
+            "secret",
+            br#"{"version":1,"token":"bad","action":{"kind":"poll_media"}}"#
+        )
+        .ok
+    );
+    let snapshot = request(
+        &mut server,
+        "secret",
+        br#"{"version":1,"token":"secret","action":{"kind":"snapshot"}}"#,
+    );
+    assert!(snapshot.ok && snapshot.media_keys.is_empty());
+    let poll = request(
+        &mut server,
+        "secret",
+        br#"{"version":1,"token":"secret","action":{"kind":"poll_media"}}"#,
+    );
+    assert_eq!(poll.media_keys, vec![crate::media_keys::MediaKey::Next]);
+    assert!(
+        request(
+            &mut server,
+            "secret",
+            br#"{"version":1,"token":"secret","action":{"kind":"poll_media"}}"#
+        )
+        .media_keys
+        .is_empty()
+    );
 }

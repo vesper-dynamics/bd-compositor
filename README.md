@@ -137,3 +137,14 @@ continuous screen-sharing/damage-capture service.
 exact red/blue fixture pixels and orientation, and cursor-only differences
 using real separate Wayland clients inside a disposable virtual KWin host.
 No user content is captured. Physical native screenshot validation is pending.
+
+### Media keys
+
+An explicitly configured shell can opt in with `--media-keys on` to receive
+compositor-local XF86 Play/Pause, Previous, Next and Stop key presses. Only a
+new physical key press is queued; held/repeated keys, expired events and a
+lost shell/VT are discarded. The cooperating shell consumes each event at
+most once over its authenticated local control socket. No D-Bus, player,
+shell command or host session is accessed by the compositor itself. Nested
+host shortcuts may intercept hardware keys; native physical input still
+requires a manual test.

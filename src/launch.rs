@@ -21,6 +21,7 @@ pub struct LaunchConfig {
     terminal: Option<Program>,
     shell: Option<Program>,
     pub(crate) screencopy: bool,
+    pub(crate) media_keys: bool,
 }
 impl LaunchConfig {
     /// Parse only the documented explicit flags; program arguments are literal.
@@ -34,6 +35,7 @@ impl LaunchConfig {
             }
             match pair[0].as_str() {
                 "--screencopy" if value == "on" && !config.screencopy => config.screencopy = true,
+                "--media-keys" if value == "on" && !config.media_keys => config.media_keys = true,
                 "--launcher-program" if config.launcher.is_none() => {
                     config.launcher = Some(Program {
                         executable: value,
@@ -75,6 +77,9 @@ impl LaunchConfig {
         }
         if !remainder.is_empty() {
             return Err("missing launch option value");
+        }
+        if config.media_keys && config.shell.is_none() {
+            return Err("media keys require an explicitly configured shell");
         }
         Ok(config)
     }
@@ -198,6 +203,18 @@ impl Children {
 fn literal_config_and_default_disabled() {
     assert!(!LaunchConfig::default().enabled(LaunchKind::Launcher));
     assert!(!LaunchConfig::default().screencopy);
+    assert!(!LaunchConfig::default().media_keys);
+    assert!(LaunchConfig::parse(&["--media-keys".into(), "on".into()]).is_err());
+    assert!(
+        LaunchConfig::parse(&[
+            "--media-keys".into(),
+            "on".into(),
+            "--shell-program".into(),
+            "bd-desktop".into()
+        ])
+        .unwrap()
+        .media_keys
+    );
     assert!(
         LaunchConfig::parse(&["--screencopy".into(), "on".into()])
             .unwrap()

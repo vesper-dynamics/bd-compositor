@@ -50,6 +50,7 @@ impl Drag {
 enum Shortcut {
     Close,
     CancelDataDrag,
+    Media(crate::media_keys::MediaKey),
     Fullscreen,
     Cycle,
     SnapLeft,
@@ -316,6 +317,21 @@ impl Server {
                                 return FilterResult::Intercept(action);
                             }
                         }
+                        if server.launch_config.media_keys {
+                            use crate::media_keys::MediaKey;
+                            let media = match handle.modified_sym().raw() {
+                                keysyms::KEY_XF86AudioPlay => Some(MediaKey::Toggle),
+                                keysyms::KEY_XF86AudioPause => Some(MediaKey::Pause),
+                                keysyms::KEY_XF86AudioPrev => Some(MediaKey::Previous),
+                                keysyms::KEY_XF86AudioNext => Some(MediaKey::Next),
+                                keysyms::KEY_XF86AudioStop => Some(MediaKey::Stop),
+                                _ => None,
+                            };
+                            if let Some(media) = media {
+                                server.intercepted.insert(key);
+                                return FilterResult::Intercept(Some(Shortcut::Media(media)));
+                            }
+                        }
                         if server.data_drag.is_some() {
                             if handle.modified_sym().raw() == keysyms::KEY_Escape {
                                 server.intercepted.insert(key);
@@ -386,6 +402,10 @@ impl Server {
                     self.note_input(serial, focus);
                 }
                 if let Some(action) = result.flatten() {
+                    if let Shortcut::Media(key) = action {
+                        self.media_keys.push(key);
+                        return;
+                    }
                     if matches!(action, Shortcut::CancelDataDrag) {
                         self.cancel_data_drag(event.time_msec());
                         return;
@@ -433,7 +453,8 @@ impl Server {
                             Shortcut::Cycle
                             | Shortcut::Workspace(_, _)
                             | Shortcut::Launch(_)
-                            | Shortcut::CancelDataDrag => {}
+                            | Shortcut::CancelDataDrag
+                            | Shortcut::Media(_) => {}
                             #[cfg(feature = "drm")]
                             Shortcut::NativeExit | Shortcut::NativeVt(_) => {}
                         }

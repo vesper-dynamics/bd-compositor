@@ -35,6 +35,7 @@ impl Runtime {
         self.input.suspend();
         self.scanout.pause();
         self.server.pending_launch = None;
+        self.server.media_keys.clear();
         self.server.native_vt = None;
 
         self.pending_since = None;
