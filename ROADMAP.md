@@ -23,6 +23,7 @@ Keep small focused modules, forbid local unsafe code where possible, and run scr
 
 ## 3. Separate hardware session
 
-- [ ] Explicit DRM/KMS + libinput backend with udev and logind/seatd. Validate ultrawide high refresh, HiDPI and multiple outputs.
+- [x] Optional single-output DRM/KMS/GBM/EGL + libinput backend with udev and libseat. Build, guard and selection tests pass.
+- [ ] Test physical single-output rendering, high-refresh mode, input, VT switch away/back, and clean exit; add multi-output layout, HiDPI and configurable modes.
 - [ ] On-demand XWayland, ext-session-lock-v1, independently tested recovery and session script.
 - [ ] Optional SDDM session entry alongside KDE, only installed when explicitly requested. No automatic changes to default session, display manager, host configuration or boot.

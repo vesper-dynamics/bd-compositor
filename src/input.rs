@@ -1,15 +1,14 @@
-//! Route nested pointer and keyboard events to the actual topmost hit surface.
-//! No global shortcuts or physical input ownership are installed.
+//! Route backend input to the actual topmost hit surface.
+//! Native VT shortcuts are enabled only by the explicit native backend.
 use crate::{
     server::Server,
     window_state::{Placement, resize_rect},
 };
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, Axis, ButtonState, Event, InputEvent, KeyboardKeyEvent,
-        PointerAxisEvent, PointerButtonEvent,
+        AbsolutePositionEvent, Axis, ButtonState, Event, InputBackend, InputEvent,
+        KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
-    backend::winit::WinitInput,
     desktop::{Window, WindowSurfaceType, layer_map_for_output},
     input::{
         keyboard::{FilterResult, keysyms},
@@ -58,6 +57,10 @@ enum Shortcut {
     Minimize,
     Workspace(usize, bool),
     Launch(crate::launch::LaunchKind),
+    #[cfg(feature = "drm")]
+    NativeExit,
+    #[cfg(feature = "drm")]
+    NativeVt(i32),
 }
 
 struct Hit {
@@ -216,7 +219,11 @@ impl Server {
         );
         pointer.frame(self);
     }
-    pub(crate) fn input(&mut self, event: InputEvent<WinitInput>, size: Size<i32, Logical>) {
+    pub(crate) fn input<B: InputBackend>(
+        &mut self,
+        event: InputEvent<B>,
+        size: Size<i32, Logical>,
+    ) {
         match event {
             InputEvent::Keyboard { event } => {
                 let keyboard = self
@@ -241,7 +248,38 @@ impl Server {
                         if !pressed && server.intercepted.remove(&key) {
                             return FilterResult::Intercept(None);
                         }
-                        if grabbed || !pressed {
+                        if !pressed {
+                            return FilterResult::Forward;
+                        }
+                        #[cfg(feature = "drm")]
+                        if server.native && modifiers.ctrl && modifiers.alt {
+                            let sym = handle.modified_sym().raw();
+                            let raw = handle.raw_syms();
+                            let action = if sym == keysyms::KEY_Escape {
+                                Some(Shortcut::NativeExit)
+                            } else if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12)
+                                .contains(&sym)
+                            {
+                                Some(Shortcut::NativeVt(
+                                    (sym - keysyms::KEY_XF86Switch_VT_1 + 1) as i32,
+                                ))
+                            } else {
+                                raw.iter().find_map(|sym| {
+                                    (keysyms::KEY_F1..=keysyms::KEY_F12)
+                                        .contains(&sym.raw())
+                                        .then(|| {
+                                            Shortcut::NativeVt(
+                                                (sym.raw() - keysyms::KEY_F1 + 1) as i32,
+                                            )
+                                        })
+                                })
+                            };
+                            if action.is_some() {
+                                server.intercepted.insert(key);
+                                return FilterResult::Intercept(action);
+                            }
+                        }
+                        if grabbed {
                             return FilterResult::Forward;
                         }
                         let workspace_key = handle.raw_syms().into_iter().find_map(|sym| match sym
@@ -304,6 +342,18 @@ impl Server {
                     self.note_input(serial, focus);
                 }
                 if let Some(action) = result.flatten() {
+                    #[cfg(feature = "drm")]
+                    match action {
+                        Shortcut::NativeExit => {
+                            self.native_exit = true;
+                            return;
+                        }
+                        Shortcut::NativeVt(vt) => {
+                            self.native_vt = Some(vt);
+                            return;
+                        }
+                        _ => {}
+                    }
                     if let Shortcut::Launch(kind) = action {
                         self.pending_launch = Some(kind);
                     } else if let Shortcut::Workspace(index, moving) = action {
@@ -333,9 +383,24 @@ impl Server {
                             Shortcut::Maximize => self.place(&window, Placement::Maximized),
                             Shortcut::Minimize => self.minimize(&window),
                             Shortcut::Cycle | Shortcut::Workspace(_, _) | Shortcut::Launch(_) => {}
+                            #[cfg(feature = "drm")]
+                            Shortcut::NativeExit | Shortcut::NativeVt(_) => {}
                         }
                     }
                 }
+            }
+            InputEvent::PointerMotion { event } => {
+                let pointer = self.seat.get_pointer().expect("registered pointer");
+                let delta = event.delta();
+                let p = pointer.current_location() + delta;
+                self.motion(
+                    (
+                        p.x.clamp(0., f64::from((size.w - 1).max(0))),
+                        p.y.clamp(0., f64::from((size.h - 1).max(0))),
+                    )
+                        .into(),
+                    event.time_msec(),
+                );
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 self.motion(event.position_transformed(size), event.time_msec())

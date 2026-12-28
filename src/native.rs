@@ -1,0 +1,303 @@
+//! Explicit single-output DRM/KMS backend, restricted to a separate active VT.
+mod guard;
+mod modes;
+mod scanout;
+mod session;
+
+use crate::{
+    control::Control,
+    launch::{Children, LaunchConfig},
+    server::Server,
+};
+use scanout::Scanout;
+use session::Runtime;
+use smithay::{
+    backend::{
+        drm::DrmEvent,
+        libinput::{LibinputInputBackend, LibinputSessionInterface},
+        session::{Event as SessionEvent, Session, libseat::LibSeatSession},
+        udev::{UdevBackend, UdevEvent},
+    },
+    reexports::{calloop::EventLoop, input::Libinput, wayland_server::ListeningSocket},
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+/// Explicit hardware output parameters and optional cooperating shell.
+#[derive(Default)]
+pub struct Config {
+    device: Option<PathBuf>,
+    connector: Option<String>,
+    launch: LaunchConfig,
+}
+impl Config {
+    /// Parse native options and literal program arguments without opening devices.
+    pub fn parse(args: &[String]) -> Result<Self, &'static str> {
+        let mut config = Self::default();
+        let mut launch = Vec::new();
+        let (pairs, remainder) = args.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Err("missing native option value");
+        }
+        for pair in pairs {
+            match pair[0].as_str() {
+                "--device" if config.device.is_none() && !pair[1].is_empty() => {
+                    config.device = Some(pair[1].clone().into())
+                }
+                "--connector" if config.connector.is_none() && !pair[1].is_empty() => {
+                    config.connector = Some(pair[1].clone())
+                }
+                "--device" | "--connector" => {
+                    return Err("duplicate or empty native output option");
+                }
+                _ => launch.extend_from_slice(pair),
+            }
+        }
+        config.launch = LaunchConfig::parse(&launch)?;
+        Ok(config)
+    }
+}
+
+/// Run the experimental DRM backend. Requires an active text VT and libseat.
+/// No display manager, system configuration, or host desktop is modified.
+pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    guard::validate()?;
+    // Atomic signal flag does not block signals inherited by spawned clients.
+    let interrupted = Arc::new(AtomicBool::new(false));
+    for signal in [
+        signal_hook::consts::SIGINT,
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGHUP,
+    ] {
+        signal_hook::flag::register(signal, interrupted.clone())?;
+    }
+    let mut event_loop: EventLoop<Runtime> = EventLoop::try_new()?;
+    let (mut session, notifier) = LibSeatSession::new()?;
+    if !session.is_active() {
+        return Err("libseat session is not active".into());
+    }
+    let udev = UdevBackend::new(session.seat())?;
+    let (scanout, drm_events) = Scanout::open(
+        &mut session,
+        &udev,
+        config.device.as_deref(),
+        config.connector.as_deref(),
+    )?;
+    let mode = smithay::output::Mode::from(scanout.mode);
+    let (mut display, mut server) = Server::with_output(
+        mode,
+        &scanout.name,
+        "DRM display",
+        scanout.size_mm,
+        &session.seat(),
+    )?;
+    server.native = true;
+    server.enable_dmabuf(&scanout.renderer);
+    server.launch_config = config.launch;
+    let mut input = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
+    input
+        .udev_assign_seat(&session.seat())
+        .map_err(|_| "failed to assign libinput seat")?;
+    let listener = ListeningSocket::bind_auto("bd-dragon", 1..32)?;
+    let socket = listener
+        .socket_name()
+        .ok_or("Missing native Wayland socket name")?;
+    let mut control = if server.launch_config.has_shell() {
+        Some(Control::new()?)
+    } else {
+        None
+    };
+    let mut shell_child = None;
+    let frame_interval = Duration::from_secs_f64(1000.0 / f64::from(mode.refresh.max(1)));
+    let mut runtime = Runtime {
+        server,
+        scanout,
+        input: input.clone(),
+        session,
+        error: None,
+        active: true,
+        stop: false,
+        start: Instant::now(),
+        frame_interval,
+        pending_since: None,
+        buttons: Default::default(),
+    };
+    let handle = event_loop.handle();
+    handle.insert_source(notifier, |event, _, state| match event {
+        SessionEvent::PauseSession if state.active => state.pause(),
+        SessionEvent::ActivateSession if !state.active => {
+            if let Err(error) = state.resume() {
+                state.fail(error);
+            }
+        }
+        _ => {}
+    })?;
+    let input_token =
+        handle.insert_source(LibinputInputBackend::new(input), move |event, _, state| {
+            use smithay::backend::input::{ButtonState, InputEvent, PointerButtonEvent};
+            if !state.active || !state.session.is_active() {
+                return;
+            }
+            if let InputEvent::PointerButton { event } = &event {
+                if event.state() == ButtonState::Pressed {
+                    state.buttons.insert(event.button_code());
+                } else {
+                    state.buttons.remove(&event.button_code());
+                }
+            }
+            state.server.input(event, (mode.size.w, mode.size.h).into());
+        })?;
+    let drm_token = handle.insert_source(drm_events, |event, _, state| {
+        if !state.active || !state.session.is_active() {
+            return;
+        }
+        match event {
+            DrmEvent::VBlank(crtc) => match state.scanout.presented(crtc) {
+                Ok(true) => {
+                    state.pending_since = None;
+                    crate::scene::frame_callbacks(
+                        &state.server,
+                        state.start.elapsed(),
+                        state.frame_interval,
+                    );
+                }
+                Ok(false) => {}
+                Err(error) => state.fail(error),
+            },
+            DrmEvent::Error(error) => state.fail(error),
+        }
+    })?;
+    handle.insert_source(udev, |event, _, state| {
+        if !state.active || !state.session.is_active() {
+            return;
+        }
+        match event {
+            UdevEvent::Removed { device_id } if device_id == state.scanout.drm.device_id() => {
+                state.fail("Active DRM card removed")
+            }
+            UdevEvent::Changed { device_id } if device_id == state.scanout.drm.device_id() => {
+                match state.scanout.connected() {
+                    Ok(true) => {}
+                    Ok(false) => state.fail("Active display disconnected or changed mode"),
+                    Err(error) => state.fail(error),
+                }
+            }
+            _ => {}
+        }
+    })?;
+    let mut children = Children::default();
+    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        event_loop.dispatch(Duration::ZERO, &mut runtime)?;
+        if runtime.stop
+            || !runtime.active
+            || !runtime.session.is_active()
+            || interrupted.load(Ordering::Relaxed)
+        {
+            return Err("Native seat became inactive during startup".into());
+        }
+        // Only advertise readiness and launch the requested shell after a first KMS submission.
+        runtime.scanout.draw(&runtime.server)?;
+        runtime.pending_since = Some(Instant::now());
+        println!(
+            "Native compositor: {} {}x{} @ {:.3} Hz; WAYLAND_DISPLAY={}",
+            runtime.scanout.name,
+            mode.size.w,
+            mode.size.h,
+            f64::from(mode.refresh) / 1000.0,
+            socket.to_string_lossy()
+        );
+        println!(
+            "Ctrl+Alt+Esc exits; Ctrl+Alt+F1..F12 requests VT switching. No clients unless explicitly requested."
+        );
+        if let Some(control) = control.as_ref() {
+            shell_child = runtime.server.launch_config.start_shell(socket, control)?;
+        }
+        while !runtime.stop && !runtime.server.native_exit && !interrupted.load(Ordering::Relaxed) {
+            event_loop.dispatch(Duration::from_millis(4), &mut runtime)?;
+            if runtime.stop || runtime.server.native_exit || interrupted.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Some(vt) = runtime.server.native_vt.take()
+                && runtime.active
+                && let Err(error) = runtime.session.change_vt(vt)
+            {
+                eprintln!("VT switch failed: {error}");
+            }
+            while let Some(stream) = listener.accept()? {
+                runtime.server.insert_client(stream)?;
+            }
+            display.dispatch_clients(&mut runtime.server)?;
+            runtime.server.refresh();
+            children.reap();
+            if let Some(child) = shell_child.as_mut()
+                && !matches!(child.try_wait(), Ok(None))
+            {
+                shell_child = None;
+                control = None;
+            }
+            if let Some(control) = control.as_mut() {
+                control.pump(&mut runtime.server);
+            }
+            if runtime.active && runtime.session.is_active() {
+                runtime
+                    .server
+                    .validate_imports(&mut runtime.scanout.renderer);
+                if let Some(kind) = runtime.server.pending_launch.take() {
+                    children.handle(&mut runtime.server, socket, kind);
+                }
+                if !runtime.scanout.pending {
+                    runtime.scanout.draw(&runtime.server)?;
+                    runtime.pending_since = Some(Instant::now());
+                } else if runtime
+                    .pending_since
+                    .is_some_and(|start| start.elapsed() > Duration::from_secs(3))
+                {
+                    return Err(
+                        "No DRM page-flip completion for three seconds; leaving the native session"
+                            .into(),
+                    );
+                }
+            }
+            display.flush_clients()?;
+        }
+        if let Some(error) = runtime.error.take() {
+            return Err(error.into());
+        }
+        Ok(())
+    })();
+    if let Some(mut child) = shell_child {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    children.stop();
+    // Drop DRM/GBM while the seat notifier still owns the session.
+    if !runtime.session.is_active() && runtime.active {
+        runtime.pause();
+    }
+    handle.remove(drm_token);
+    handle.remove(input_token);
+    drop(runtime);
+    drop(event_loop);
+    result
+}
+
+#[test]
+fn native_flags() {
+    assert!(
+        Config::parse(&[
+            "--connector".into(),
+            "DP-1".into(),
+            "--terminal-program".into(),
+            "foot".into()
+        ])
+        .is_ok()
+    );
+    assert!(Config::parse(&["--device".into()]).is_err());
+    assert!(Config::parse(&["--connector".into(), "".into()]).is_err());
+}

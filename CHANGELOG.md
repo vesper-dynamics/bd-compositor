@@ -6,3 +6,5 @@
 - Window placement and workspace state; validated grabs and resize geometry; foreign-toplevel list; richer private protocol tests.
 
 - Opt-in private typed shell control; parent-redraw-paced nested rendering and proper host-window close. Separate virtual KWin integration passed.
+
+- Added optional explicit single-output native DRM/KMS/GBM/EGL and libinput backend via udev/libseat. Shared scene and input routing, kernel mode selection, page-flip pacing, VT checks, pause/resume and exit handling. Native hardware still requires a manual test.

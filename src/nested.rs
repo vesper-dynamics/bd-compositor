@@ -6,22 +6,15 @@ use crate::{
 };
 use smithay::{
     backend::{
-        renderer::{
-            Color32F, Frame, Renderer,
-            element::{AsRenderElements, Kind, surface::render_elements_from_surface_tree},
-            gles::GlesRenderer,
-            utils::draw_render_elements,
-        },
+        renderer::gles::GlesRenderer,
         winit::{self, WinitEvent},
     },
-    desktop::layer_map_for_output,
-    input::pointer::{CursorImageStatus, CursorImageSurfaceData},
+    input::pointer::CursorImageStatus,
     reexports::{
         wayland_server::ListeningSocket,
         winit::{dpi::LogicalSize, platform::pump_events::PumpStatus, window::WindowAttributes},
     },
     utils::{IsAlive, Rectangle, Transform},
-    wayland::compositor::with_states,
 };
 use std::time::{Duration, Instant};
 
@@ -128,46 +121,15 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
             let damage = Rectangle::from_size(size);
             {
                 let (renderer, mut framebuffer) = backend.bind()?;
-                let mut elements = if let Some(window) = server.fullscreen_window() {
-                    let origin = server.space.element_location(&window).unwrap_or_default()
-                        - window.geometry().loc;
-                    window.render_elements(
-                        renderer,
-                        origin.to_physical_precise_round(1.0),
-                        1.0.into(),
-                        1.0,
-                    )
-                } else {
-                    server
-                        .space
-                        .render_elements_for_output(renderer, &server.output, 1.0)?
-                };
-                if let CursorImageStatus::Surface(surface) = &cursor
-                    && let Some(pointer) = server.seat.get_pointer()
-                {
-                    let hotspot = with_states(surface, |states| {
-                        states
-                            .data_map
-                            .get::<CursorImageSurfaceData>()
-                            .map(|data| data.lock().unwrap().hotspot)
-                            .unwrap_or_default()
-                    });
-                    let location = (pointer.current_location() - hotspot.to_f64())
-                        .to_physical_precise_round(1.0);
-                    let cursor_elements = render_elements_from_surface_tree(
-                        renderer,
-                        surface,
-                        location,
-                        1.0,
-                        1.0,
-                        Kind::Cursor,
-                    );
-                    elements.splice(0..0, cursor_elements);
-                }
-                let mut frame = renderer.render(&mut framebuffer, size, Transform::Flipped180)?;
-                frame.clear(Color32F::new(0.07, 0.06, 0.09, 1.0), &[damage])?;
-                draw_render_elements(&mut frame, 1.0, &elements, &[damage])?;
-                let _ = frame.finish()?;
+                let _ = crate::scene::render(
+                    &server,
+                    renderer,
+                    &mut framebuffer,
+                    size,
+                    Transform::Flipped180,
+                    &cursor,
+                    false,
+                )?;
             }
             display.flush_clients()?;
             backend.submit(Some(&[damage]))?;
@@ -180,22 +142,7 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
         if last_client_frame.elapsed() >= Duration::from_millis(16) {
             last_client_frame = Instant::now();
             let time = start.elapsed();
-            for window in server.space.elements() {
-                window.send_frame(
-                    &server.output,
-                    time,
-                    Some(Duration::from_millis(16)),
-                    |_, _| Some(server.output.clone()),
-                );
-            }
-            for layer in layer_map_for_output(&server.output).layers() {
-                layer.send_frame(
-                    &server.output,
-                    time,
-                    Some(Duration::from_millis(16)),
-                    |_, _| Some(server.output.clone()),
-                );
-            }
+            crate::scene::frame_callbacks(&server, time, Duration::from_millis(16));
             backend.window().request_redraw();
         }
         display.flush_clients()?;

@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+features=()
+case "${1:-}" in
+  "") ;;
+  --drm) features=(--features drm) ;;
+  *) echo "Usage: ./scripts/check [--drm]" >&2; exit 2 ;;
+esac
 cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo clippy --locked "${features[@]}" --all-targets -- -D warnings
+cargo test --locked "${features[@]}"

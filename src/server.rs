@@ -1,4 +1,4 @@
-//! Protocol state and single-output desktop scene. The nested backend owns
+//! Protocol state and single-output desktop scene. A backend owns
 //! presentation; no DRM, seat takeover or environment mutation occurs here.
 use smithay::{
     backend::{allocator::dmabuf::Dmabuf, renderer::ImportDma},
@@ -22,7 +22,7 @@ use smithay::{
 };
 use std::sync::Arc;
 
-/// Complete Wayland protocol state for one nested output.
+/// Complete Wayland protocol state for one output.
 pub struct Server {
     pub(crate) dh: DisplayHandle,
     pub(crate) compositor: CompositorState,
@@ -49,6 +49,12 @@ pub struct Server {
     pub(crate) pending_launch: Option<crate::launch::LaunchKind>,
     pub(crate) workspace: usize,
     pub(crate) workspace_focus: [Option<Window>; 4],
+    #[cfg(feature = "drm")]
+    pub(crate) native: bool,
+    #[cfg(feature = "drm")]
+    pub(crate) native_exit: bool,
+    #[cfg(feature = "drm")]
+    pub(crate) native_vt: Option<i32>,
 }
 
 impl Server {
@@ -57,10 +63,32 @@ impl Server {
         width: i32,
         height: i32,
     ) -> Result<(Display<Self>, Self), Box<dyn std::error::Error>> {
-        if !(1..=32768).contains(&width) || !(1..=32768).contains(&height) {
+        Self::with_output(
+            Mode {
+                size: (width, height).into(),
+                refresh: 60_000,
+            },
+            "BD-Nested-1",
+            "Nested display",
+            (0, 0),
+            "Baby Dragon nested seat",
+        )
+    }
+
+    pub(crate) fn with_output(
+        mode: Mode,
+        name: &str,
+        model: &str,
+        size_mm: (i32, i32),
+        seat_name: &str,
+    ) -> Result<(Display<Self>, Self), Box<dyn std::error::Error>> {
+        if !(1..=32768).contains(&mode.size.w)
+            || !(1..=32768).contains(&mode.size.h)
+            || mode.refresh <= 0
+        {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                "invalid nested output dimensions",
+                "invalid output dimensions",
             )
             .into());
         }
@@ -71,18 +99,18 @@ impl Server {
         let layers = WlrLayerShellState::new::<Self>(&dh);
         let shm = ShmState::new::<Self>(&dh, vec![]);
         let mut seats = SeatState::new();
-        let mut seat = seats.new_wl_seat(&dh, "Baby Dragon nested seat");
+        let mut seat = seats.new_wl_seat(&dh, seat_name);
         seat.add_keyboard(Default::default(), 200, 25)?;
         seat.add_pointer();
         let data = DataDeviceState::new::<Self>(&dh);
         let _output_manager = OutputManagerState::new_with_xdg_output::<Self>(&dh);
         let output = Output::new(
-            "BD-Nested-1".into(),
+            name.into(),
             PhysicalProperties {
-                size: (0, 0).into(),
+                size: size_mm.into(),
                 subpixel: Subpixel::Unknown,
                 make: "Baby Dragon".into(),
-                model: "Nested display".into(),
+                model: model.into(),
             },
         );
         let _global = output.create_global::<Self>(&dh);
@@ -116,8 +144,14 @@ impl Server {
             pending_launch: None,
             workspace: 0,
             workspace_focus: Default::default(),
+            #[cfg(feature = "drm")]
+            native: false,
+            #[cfg(feature = "drm")]
+            native_exit: false,
+            #[cfg(feature = "drm")]
+            native_vt: None,
         };
-        state.resize((width, height).into());
+        state.configure_mode(mode);
         Ok((display, state))
     }
 
@@ -138,6 +172,10 @@ impl Server {
             size: (size.w, size.h).into(),
             refresh: 60_000,
         };
+        self.configure_mode(mode);
+    }
+
+    pub(crate) fn configure_mode(&mut self, mode: Mode) {
         self.output.change_current_state(
             Some(mode),
             Some(Transform::Normal),

@@ -1,4 +1,4 @@
-//! Explicit nested entry point. Never chooses a DRM or login-session backend.
+//! Explicit backend selection. Never selects or installs a host login session.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "--nested") {
@@ -6,9 +6,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &args[1..],
         )?);
     }
+    if args.first().is_some_and(|arg| arg == "--drm") {
+        if args.get(1).is_some_and(|arg| arg == "--help") {
+            println!(
+                "bd-compositor --drm [--device /dev/dri/cardN] [--connector DP-1] [same explicit launch options as --nested]\nExperimental, single-output; run only from a separate active text VT."
+            );
+            return Ok(());
+        }
+        #[cfg(feature = "drm")]
+        {
+            return bd_compositor::native::run(bd_compositor::native::Config::parse(&args[1..])?);
+        }
+        #[cfg(not(feature = "drm"))]
+        return Err("Native backend not built; build with --features drm".into());
+    }
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
         println!(
-            "bd-compositor --nested\nExplicitly open an isolated Smithay Wayland compositor in a normal host window. No clients are autostarted by default. Explicit --shell-program PATH [--shell-arg ARG] starts a cooperating shell and private control channel. Optional --launcher-program PATH [--launcher-arg ARG] and --terminal-program PATH [--terminal-arg ARG] enable deliberate nested Super+Space and Super+Enter launches."
+            "bd-compositor --nested | --drm (optional drm feature)\nExplicitly open an isolated Smithay Wayland compositor in a normal host window. No clients are autostarted by default. Explicit --shell-program PATH [--shell-arg ARG] starts a cooperating shell and private control channel. Optional --launcher-program PATH [--launcher-arg ARG] and --terminal-program PATH [--terminal-arg ARG] enable deliberate nested Super+Space and Super+Enter launches."
         );
         return Ok(());
     }

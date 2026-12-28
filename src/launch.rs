@@ -123,6 +123,13 @@ pub(crate) struct Children {
     terminals: Vec<Child>,
 }
 impl Children {
+    #[cfg(feature = "drm")]
+    pub(crate) fn stop(&mut self) {
+        for child in self.launcher.iter_mut().chain(self.terminals.iter_mut()) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
     pub(crate) fn reap(&mut self) {
         if let Some(child) = self.launcher.as_mut()
             && !matches!(child.try_wait(), Ok(None))

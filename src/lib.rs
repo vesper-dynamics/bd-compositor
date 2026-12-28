@@ -1,12 +1,15 @@
-//! Baby Dragon compositor foundation. A separate nested Wayland display,
+//! Baby Dragon compositor. Explicit nested or native Wayland display,
 //! never a login-session installer, with no automatic client launches.
 #![deny(missing_docs)]
 mod control;
 mod input;
 pub mod launch;
+#[cfg(feature = "drm")]
+pub mod native;
 pub mod nested;
 mod popup;
 mod protocol;
+mod scene;
 pub mod server;
 mod toplevels;
 mod window_state;

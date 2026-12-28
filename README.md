@@ -1,6 +1,6 @@
 # bd-compositor
 
-A small Rust Wayland compositor for Baby Dragon, using Smithay. The first backend runs nested in a normal host window, so development does not replace the existing desktop or login session.
+A small Rust Wayland compositor for Baby Dragon, using Smithay. The default build runs nested in a normal host window. An optional experimental native DRM/KMS backend runs on a separate foreground Linux text VT. Neither mode installs or replaces the existing login session.
 
 ## Run
 
@@ -39,9 +39,59 @@ cargo run --locked -- --nested \
 
 Programs are literal argv, started only on the deliberate shortcut. The child receives the nested Wayland display and no X11 DISPLAY; application behavior outside the compositor is still its own. No launch shortcuts are enabled by default. Named cursors use the host window's cursor theme; client cursor images are rendered with their hotspots inside the nested scene. No host cursor setting is changed.
 
-This is a compositor foundation, not an installable desktop session yet. Physical rendering, client resize behavior, real menu/grab interaction and client interoperability need manual nested smoke tests. Real keyboard/pointer/menu and shortcut/cursor tests, multi-output, session locking, DRM/KMS, and hardware input remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
+This is a compositor foundation, not an installable greeter session yet. Physical rendering, input/VT recovery, client resize behavior, real menu/grab interaction and client interoperability need manual tests. Multiple outputs, HiDPI, named native cursor themes, session locking and XWayland remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
 
 MIT; Smithay attribution is in docs/SMITHAY-LICENSE.txt.
+
+## Experimental native hardware session
+
+Native support is opt-in: Linux libdrm, Mesa GBM/EGL, libinput, libudev and
+libseat development libraries are needed in addition to nested requirements.
+Use logind or seatd through libseat; never run the compositor as root.
+
+Build while still in Plasma (no device or session access):
+
+```sh
+cargo build --locked --features drm
+./scripts/check --drm
+```
+
+From a **separate unused text VT**, log in normally; do not log out of Plasma.
+Record the Plasma VT before switching (e.g. `loginctl session-status`). Run
+the following only as the foreground job of that new VT, not in a terminal
+emulator or over SSH:
+
+```sh
+./target/debug/bd-compositor --drm --terminal-program foot
+```
+
+Super+Enter starts the configured terminal. Ctrl+Alt+Esc exits; Ctrl+Alt+F1–F12
+asks libseat to switch VTs. Switch back to the original Plasma VT after exiting.
+Use `--device /dev/dri/card1 --connector DP-3` to choose an explicitly
+connected output, if needed (names vary by machine). The compositor discovers
+seat-owned cards through udev and selects one connected monitor, its preferred
+resolution and highest advertised refresh at that resolution. Other connectors
+on that card are not enabled in the native session. The Wayland output
+advertises the actual KMS mode and physical size. Rendering uses GBM/EGL with
+page-flip pacing; relative and absolute pointer input and keyboard use libinput.
+On VT loss the backend suspends input, releases grabs and pressed state, pauses
+DRM and discards swapchain state. On reacquisition it rebuilds scanout, clears
+pending flips and resumes input. If the display disappears or flip completion
+stalls for three seconds, it exits rather than continuously retrying modesets.
+
+For a panel/wallpaper/taskbar/launcher and separate private D-Bus session, see
+`../baby-dragon/scripts/native-desktop --help`. Build the distinct native
+binary with `--build`, then use `--run` on a spare active text VT.
+No greeter/session file, host settings or default desktop are modified.
+
+**Validation boundary:** native-feature formatting, Clippy, build, mode/card
+selection and text-VT guard tests pass; the existing nested tests and virtual
+KWin smoke tests pass. No physical KMS mode, input or VT switch was exercised
+during development. Treat the first hardware run as an experiment (one
+display, scale 1, software fallback cursor). Test terminal drawing, pointer,
+keyboard, switch away/back, then clean exit to text and Plasma before adding a
+greeter entry. Screen locking, multi-monitor layout and XWayland are not yet
+implemented.
 
 ## Cooperating shell with live task controls
 
