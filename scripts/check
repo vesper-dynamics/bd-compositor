@@ -5,7 +5,8 @@ features=()
 case "${1:-}" in
   "") ;;
   --drm) features=(--features drm) ;;
-  *) echo "Usage: ./scripts/check [--drm]" >&2; exit 2 ;;
+  --native) features=(--features drm,xwayland) ;;
+  *) echo "Usage: ./scripts/check [--drm|--native]" >&2; exit 2 ;;
 esac
 cargo fmt --all --check
 cargo clippy --locked "${features[@]}" --all-targets -- -D warnings

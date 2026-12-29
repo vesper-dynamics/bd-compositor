@@ -131,3 +131,10 @@ smoke also passed. Default/DRM checks pass 41/46 unit/protocol tests plus two
 CLI tests, one explicit lock probe ignored. Both native scale and scaled
 XWayland are refused before backend access. No mixed-DPI, runtime scale
 change, physical DRM scaling, or asynchronous tearing mode is claimed.
+
+## Native feature verification
+
+`./scripts/check --native` checks the combined DRM and XWayland feature set
+without opening physical hardware. The combined build and tests passed;
+private XWayland and fractional-scale protocol tests also passed. Real VT,
+physical output, suspend/resume and session security are separate gates.
