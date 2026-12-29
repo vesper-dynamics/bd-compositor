@@ -31,6 +31,7 @@ impl Runtime {
     }
     pub(super) fn pause(&mut self) {
         self.active = false;
+        self.server.idle.set_output_active(false);
         self.server.suspend_pointer_extensions(true);
         self.server.clear_activation();
         self.server.fail_pending_capture();
@@ -99,6 +100,7 @@ impl Runtime {
         self.scanout.resume()?;
         self.input.resume().map_err(|_| "libinput resume failed")?;
         self.active = true;
+        self.server.idle.set_output_active(true);
         self.server.suspend_pointer_extensions(false);
         Ok(())
     }

@@ -4,6 +4,9 @@
 mod activation;
 mod control;
 mod focus;
+mod fractional_scale;
+mod idle;
+mod idle_visibility;
 mod input;
 pub mod launch;
 mod media_keys;
@@ -39,3 +42,10 @@ mod lock_test;
 #[cfg(test)]
 #[path = "tests/input_extensions.rs"]
 mod input_extensions_test;
+
+#[cfg(test)]
+#[path = "tests/fractional_scale.rs"]
+mod fractional_scale_test;
+#[cfg(test)]
+#[path = "tests/idle.rs"]
+mod idle_protocol_test;

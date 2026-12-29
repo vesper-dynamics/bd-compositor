@@ -37,6 +37,7 @@ pub struct Server {
     pub(crate) data: DataDeviceState,
     pub(crate) primary: PrimarySelectionState,
     pub(crate) data_drag: Option<crate::selection::DataDrag>,
+    pub(crate) idle: crate::idle::IdleState,
     pub(crate) lock: crate::session_lock::LockState,
     pub(crate) capture: crate::screencopy::CaptureState,
     pub(crate) media_keys: crate::media_keys::MediaKeys,
@@ -126,6 +127,8 @@ impl Server {
             },
         );
         let _global = output.create_global::<Self>(&dh);
+        crate::idle::IdleState::register_globals(&dh);
+        crate::fractional_scale::register(&dh);
         let mut space = Space::default();
         space.map_output(&output, (0, 0));
         let mut state = Self {
@@ -144,6 +147,7 @@ impl Server {
             data_drag: None,
             capture: Default::default(),
             lock: Default::default(),
+            idle: Default::default(),
             media_keys: Default::default(),
             x11: Default::default(),
             seat,
@@ -261,6 +265,7 @@ impl Server {
         self.refresh_pointer_extensions();
         self.refresh_activation();
         layer_map_for_output(&self.output).cleanup();
+        self.refresh_idle(std::time::Instant::now());
     }
 
     pub(crate) fn window_for(&self, surface: &WlSurface) -> Option<Window> {

@@ -89,3 +89,19 @@ activation requires proven presentation for every output, native seat/VT loss
 handling, revocable selection offers, explicit trusted locker authorization,
 GPUI lock surfaces, reviewed authentication and recovery. Do not ship or
 configure this probe as a real lock screen.
+
+Idle and viewport foundation: ext-idle-notify v1/v2 and zwp-idle-inhibit v1
+are registered on both runtime backends. Monotonic notification clocks are
+reset by actual seat backend keyboard/button/nonzero motion/scroll input only,
+not client messages, focus events, or simulated VT releases. Input-only v2
+notifications ignore inhibitors. Visible mapped surfaces inhibit ordinary idle
+notifications only while relevant to the logical scene; duplicate objects,
+unmapped/minimized/occluded surfaces, active-output loss and disconnect are
+covered by private protocol tests. Requests are bounded to 32 notifications
+and 32 inhibitors per client, 256 of each globally. No idle path powers off,
+locks, dims or suspends the host. Viewporter and fractional-scale v1 now report
+the actual 1× scale; a real private client supplied a 240×160 SHM buffer with
+a 120×80 logical viewport/geometry. Output resize preserved preferred scale
+120/120. Default/DRM checks passed 37/42 unit/protocol tests plus the startup
+CLI test; external lock probe remains explicitly ignored by the normal suite.
+No physical output, host display or credential access.

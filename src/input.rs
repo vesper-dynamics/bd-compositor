@@ -349,6 +349,7 @@ impl Server {
     ) {
         match event {
             InputEvent::Keyboard { event } => {
+                self.idle.activity(std::time::Instant::now());
                 let keyboard = self
                     .seat
                     .get_keyboard()
@@ -531,6 +532,10 @@ impl Server {
             InputEvent::PointerMotion { event } => {
                 let pointer = self.seat.get_pointer().expect("registered pointer");
                 let delta = event.delta();
+                let raw = event.delta_unaccel();
+                if delta.x != 0. || delta.y != 0. || raw.x != 0. || raw.y != 0. {
+                    self.idle.activity(std::time::Instant::now());
+                }
                 self.relative_pointer_motion(delta, event.delta_unaccel(), event.time());
                 let p = pointer.current_location() + delta;
                 self.motion(
@@ -543,12 +548,29 @@ impl Server {
                 );
             }
             InputEvent::PointerMotionAbsolute { event } => {
-                self.motion(event.position_transformed(size), event.time_msec())
+                let position = event.position_transformed(size);
+                if self
+                    .seat
+                    .get_pointer()
+                    .is_some_and(|pointer| pointer.current_location() != position)
+                {
+                    self.idle.activity(std::time::Instant::now());
+                }
+                self.motion(position, event.time_msec())
             }
             InputEvent::PointerButton { event } => {
+                self.idle.activity(std::time::Instant::now());
                 self.button(event.button_code(), event.state(), event.time_msec())
             }
             InputEvent::PointerAxis { event } => {
+                if [Axis::Horizontal, Axis::Vertical].into_iter().any(|axis| {
+                    event.amount(axis).is_some_and(|v| v.is_finite() && v != 0.)
+                        || event
+                            .amount_v120(axis)
+                            .is_some_and(|v| v.is_finite() && v != 0.)
+                }) {
+                    self.idle.activity(std::time::Instant::now());
+                }
                 let pointer = self.seat.get_pointer().expect("registered nested pointer");
                 let mut frame = AxisFrame::new(event.time_msec()).source(event.source());
                 for axis in [Axis::Horizontal, Axis::Vertical] {
