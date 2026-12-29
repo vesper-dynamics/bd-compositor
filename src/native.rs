@@ -35,6 +35,7 @@ use std::{
 pub struct Config {
     device: Option<PathBuf>,
     connector: Option<String>,
+    output_id: Option<String>,
     launch: LaunchConfig,
     mode: Option<modes::RequestedMode>,
     vrr: bool,
@@ -57,15 +58,28 @@ impl Config {
                 "--connector" if config.connector.is_none() && !pair[1].is_empty() => {
                     config.connector = Some(pair[1].clone())
                 }
+                "--output-id" if config.output_id.is_none() && !pair[1].is_empty() => {
+                    config.output_id = Some(pair[1].clone())
+                }
                 "--mode" if config.mode.is_none() => {
                     config.mode = Some(modes::RequestedMode::parse(&pair[1])?)
                 }
                 "--vrr" if pair[1] == "on" && !config.vrr => config.vrr = true,
-                "--device" | "--connector" | "--mode" | "--vrr" => {
+                "--device" | "--connector" | "--output-id" | "--mode" | "--vrr" => {
                     return Err("duplicate or empty native output option".into());
                 }
                 _ => launch.extend_from_slice(pair),
             }
+        }
+        if config
+            .output_id
+            .as_deref()
+            .is_some_and(|id| !crate::output_topology::valid_id(id))
+        {
+            return Err("invalid --output-id; use --list-outputs to obtain stable IDs".into());
+        }
+        if config.output_id.is_some() && (config.device.is_some() || config.connector.is_some()) {
+            return Err("--output-id cannot be combined with --device or --connector".into());
         }
         config.launch = LaunchConfig::parse(&launch)?;
         Ok(config)
@@ -74,8 +88,16 @@ impl Config {
 
 /// Run the experimental DRM backend. Requires an active text VT and libseat.
 /// No display manager, system configuration, or host desktop is modified.
-pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     guard::validate()?;
+    if let Some(id) = &config.output_id {
+        let inventory = crate::output_topology::Inventory::discover()?;
+        let output = inventory
+            .connected(id)
+            .ok_or("requested stable output ID is not connected")?;
+        config.device = Some(PathBuf::from("/dev/dri").join(&output.card));
+        config.connector = Some(output.name.clone());
+    }
     // Atomic signal flag does not block signals inherited by spawned clients.
     let interrupted = Arc::new(AtomicBool::new(false));
     for signal in [

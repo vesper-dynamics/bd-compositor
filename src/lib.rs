@@ -3,6 +3,7 @@
 #![deny(missing_docs)]
 mod activation;
 mod control;
+pub mod controllers;
 mod focus;
 mod fractional_scale;
 mod idle;
@@ -15,6 +16,7 @@ mod media_keys;
 pub mod native;
 pub mod nested;
 mod nested_scale;
+pub mod output_topology;
 mod pointer_extensions;
 mod popup;
 mod protocol;

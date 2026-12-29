@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Actual public CLI against fabricated Linux sysfs in a private mount namespace.
+# Never enumerate or open real DRM or input devices.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+if [[ "${1:-}" != --isolated ]]; then
+    [[ $# == 0 ]] || exit 2
+    CARGO_TARGET_DIR="$root/target" cargo build --locked --bin bd-compositor
+    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
+        set -e
+        mount -t tmpfs -o mode=1777,size=64M tmpfs /tmp
+        mount -t tmpfs -o mode=0755,size=64M tmpfs /sys
+        exec "$1/scripts/topology-smoke" --isolated
+    ' bash "$root"
+fi
+test "$$" = 1
+test "$(id -u)" = 0
+test "$(stat -f -c %T /sys)" = tmpfs
+test "$(stat -f -c %T /tmp)" = tmpfs
+export APP="$root/target/debug/bd-compositor"
+python3 - <<'PY'
+import json, os, pathlib, subprocess
+sys = pathlib.Path('/sys')
+drm = sys / 'class/drm'
+input = sys / 'class/input'
+gpu = sys / 'devices/pci0000:00/0000:0a:00.0'
+gpu.mkdir(parents=True)
+(drm/'card3').mkdir(parents=True)
+(drm/'card3/device').symlink_to(gpu)
+for connector, status, modes in [('DP-1','connected','3440x1440\n'),('DP-2','connected','1920x1080\n'),('HDMI-A-1','disconnected','')]:
+    path = drm / ('card3-'+connector)
+    path.mkdir()
+    (path/'status').write_text(status)
+    (path/'modes').write_text(modes)
+def bitmap(bits):
+    import struct
+    width=struct.calcsize('P')*8
+    words=[0]*(max(bits,default=0)//width+1)
+    for bit in bits: words[bit//width] |= 1<<(bit%width)
+    return ' '.join(f'{word:x}' for word in words[::-1])
+for event, keys, axes in [('event0',[30,31],[]),('event7',[0x130,0x131,0x220],[0,1]),('event8',[0x120],[0,1])]:
+    cap=input/event/'device/capabilities'
+    cap.mkdir(parents=True)
+    (cap/'key').write_text(bitmap(keys))
+    (cap/'abs').write_text(bitmap(axes))
+def run(*args):
+    return json.loads(subprocess.check_output([os.environ['APP'],*args]))
+inventory=run('--list-outputs')
+assert len(inventory['connectors'])==3
+prefix='pci0000:00/0000:0a:00.0#'
+assert inventory['connectors'][0]['id']==prefix+'DP-1'
+layout={'version':1,'outputs':[
+ {'id':prefix+'DP-1','resolution':{'width':3440,'height':1440},'scale_120':150,'rotation':'normal','x':0,'y':0},
+ {'id':prefix+'DP-2','resolution':{'width':1920,'height':1080},'scale_120':120,'rotation':'clockwise90','x':-1080,'y':0}
+]}
+path=pathlib.Path('/tmp/layout.json')
+path.write_text(json.dumps(layout))
+assert run('--validate-output-layout',str(path))==layout
+plan=run('--plan-output-layout',str(path))
+assert [o['logical'] for o in plan]==[[0,0,2752,1152],[-1080,0,1080,1920]]
+assert all(o['status']=='available' for o in plan)
+for child in list(drm.iterdir()):
+    child.rename(drm/child.name.replace('card3','card7'))
+(drm/'card7-DP-2/status').write_text('disconnected\n')
+replan=run('--plan-output-layout',str(path))
+assert replan[0]['id']==plan[0]['id'] and replan[0]['card']=='card7' and replan[0]['logical']==plan[0]['logical']
+assert replan[1]=={'status':'unavailable','id':prefix+'DP-2','reason':'disconnected'}
+(drm/'card7-DP-2/status').write_text('connected\n')
+assert run('--plan-output-layout',str(path))[1]['logical']==[-1080,0,1080,1920]
+controllers=run('--list-controllers')
+assert [c['event'] for c in controllers['candidates']]==['event7','event8']
+assert controllers['candidates'][0]['directional_pad']
+layout['outputs'][1]['x']=-10
+path.write_text(json.dumps(layout))
+assert subprocess.run([os.environ['APP'],'--validate-output-layout',str(path)],capture_output=True).returncode!=0
+print('PASS actual topology and controller inventory CLI against fabricated sysfs: mixed scale/rotation, card renumber, unplug/replug, overlap refusal, gamepad and joystick')
+PY

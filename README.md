@@ -247,3 +247,13 @@ inside the active session, never to the host desktop. Use
 `--describe-input-profile` for a JSON template and
 `--validate-input-profile PATH` for headless validation.
 See [input profiles and current multi-output limitations](docs/input-profiles.md).
+
+### Read-only display topology and controllers
+
+`--list-outputs` reads connector metadata and stable topology IDs;
+`--validate-output-layout PATH` and `--plan-output-layout PATH` validate
+mixed-scale, rotated multi-output placements without applying them.
+`--list-controllers` lists candidate evdev controller capabilities without
+opening devices. The native single-output session can explicitly select
+`--output-id ID`. See [topology and controller inventory](docs/output-topology.md)
+for the development contract and remaining runtime work.
