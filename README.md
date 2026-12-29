@@ -4,13 +4,23 @@
 
 **A focused Wayland compositor for Baby Dragon, built on Rust and Smithay.**
 
-The default build runs nested in a normal host window. An optional experimental native DRM/KMS backend runs on a separate foreground Linux text VT. Neither mode installs or replaces the existing login session.
+Four workspaces, floating and optional grid tiling, live window geometry, popup grabs, focus-scoped clipboard and drag-and-drop, layer-shell panels, and optional explicit screenshots are implemented in the nested development compositor. The cooperating shell is [bd-desktop](https://github.com/vesper-dynamics/bd-desktop).
 
-[Run nested](#run) · [Native hardware experiment](#experimental-native-hardware-session) · [XWayland](#optional-xwayland) · [Screenshots](#explicit-screenshots) · [Media keys](#media-keys) · [Roadmap](ROADMAP.md)
+[Baby Dragon](https://github.com/vesper-dynamics/baby-dragon) · [Run nested](#run) · [Tiling](#optional-workspace-grid-tiling) · [Native hardware experiment](#experimental-native-hardware-session) · [Roadmap](ROADMAP.md)
 
+**Development snapshot.** The default runs in a normal nested host window. An optional native DRM/KMS backend is an experimental separate foreground VT session; physical display, input and recovery still need validation. Neither mode installs or replaces your existing login session.
 
-[Configurable compositor shortcuts](docs/shortcuts.md) support a complete
-validated explicit startup map while retaining reserved recovery and workspace keys.
+![Real nested Baby Dragon compositor with cooperating workspace overview and tiled windows](assets/screenshots/workspaces.png)
+
+*Actual 1280 × 800 render of a disposable nested compositor with bd-desktop, Vesper Dusk and four real app windows distributed across workspaces. The overview displays compositor-owned geometry, not captured thumbnails. [Shell screenshot source](https://github.com/vesper-dynamics/bd-desktop/blob/main/assets/screenshots/workspace-overview.png).*
+
+From sibling checkouts, try the complete nested shell:
+
+```sh
+../baby-dragon/scripts/nested-desktop shared saved
+```
+
+The [configurable compositor shortcuts](docs/shortcuts.md) support a validated explicit startup map and reserved recovery/workspace keys.
 
 ## Run
 
@@ -38,6 +48,7 @@ The compositor prints its private Wayland socket name. From another terminal, ru
 - Super+Left/Right: snap; Super+Up: maximize; Super+Down: minimize.
 - Alt+Tab: cycle current workspace's windows, including minimized windows.
 - Super+1–4: switch workspace; Super+Shift+1–4: move focused window.
+- Super+Shift+T: toggle current workspace tiling; Super+Shift+W: show/hide the configured shell workspace overview.
 
 These keys belong only to the nested seat; the host compositor may intercept them. Optional program configuration enables Super+Space (launcher toggle with a clean close request to a direct child) and Super+Enter (terminal):
 
@@ -49,7 +60,7 @@ cargo run --locked -- --nested \
 
 Programs are literal argv, started only on the deliberate shortcut. The child receives the nested Wayland display and no X11 DISPLAY unless XWayland is explicitly enabled; application behavior outside the compositor is still its own. No launch shortcuts are enabled by default. Named cursors use the host window's cursor theme; client cursor images are rendered with their hotspots inside the nested scene. No host cursor setting is changed.
 
-This is a compositor foundation, not an installable greeter session yet. Physical rendering, input/VT recovery, client resize behavior, real menu/grab interaction and client interoperability need manual tests. Multiple outputs, HiDPI, named native cursor themes, session locking and expanded XWayland interoperability remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
+This is a compositor foundation, not a production greeter session. Physical rendering, input/VT recovery and broader client interoperability need hardware tests. Nested fractional scale, private protocol tests for the session-lock foundation and rootless XWayland are implemented within the documented development boundaries; native multi-output/scaling, authentication, and expanded XWayland interoperability remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
 
 MIT; Smithay attribution is in docs/SMITHAY-LICENSE.txt.
 
@@ -108,7 +119,7 @@ KWin smoke tests pass. No physical KMS mode, input or VT switch was exercised
 during development. Treat the first hardware run as an experiment (one
 display, scale 1, software fallback cursor). Test terminal drawing, pointer,
 keyboard, switch away/back, then clean exit to text and Plasma before adding a
-greeter entry. Screen locking and multi-monitor layout are not yet implemented. Physical XWayland/VRR behavior is unverified.
+greeter entry. Production screen locking and live multi-monitor layout are not yet available. Physical XWayland/VRR behavior is unverified.
 
 ## Optional XWayland
 
@@ -159,12 +170,12 @@ cargo run --locked -- --nested \
   --shell-arg --panel --shell-arg --live-tasks --shell-arg --reserve
 ```
 
-The compositor starts just the requested shell on its private Wayland socket and provides a separate mode-0600, randomized local control socket with a per-session bearer. The shell can ask for snapshots or explicitly activate, minimize and switch workspaces. This is cooperative same-user isolation, not a sandbox against hostile processes running as the same OS user. The ordinary Wayland client socket has only the read-only list. No control socket exists in default --nested mode.
+The compositor starts just the requested shell on its private Wayland socket and provides a separate mode-0600, randomized local control socket with a per-session bearer. The shell can ask for snapshots or explicitly activate, minimize, move windows, switch workspaces and toggle workspace tiling. This is cooperative same-user isolation, not a sandbox against hostile processes running as the same OS user. The ordinary Wayland client socket has only the read-only list. No control socket exists in default --nested mode.
 
 The integration map's optional `../baby-dragon/scripts/nested-smoke` uses a separate virtual KWin instance, temporary home/runtime/DBus and software rendering. It verified mapped GPUI window/panel, 44 px reservation and authorized control. It does not use your running Plasma session or test physical GPU, real pointer/keyboard/menu behavior, or DRM.
 
 For the complete nested development session use
-`../baby-dragon/scripts/nested-desktop vesper bottom`. The integration launcher
+`../baby-dragon/scripts/nested-desktop shared saved`. The integration launcher
 starts its own temporary private D-Bus daemon and the cooperating shell, and
 allows explicit top/bottom placement. No service claims a host-session name
 or installs a real hardware session. Ordinary shortcut clients receive the
