@@ -140,8 +140,7 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         .collect();
     let map = smithay::desktop::layer_map_for_output(&server.output);
     let output_height = server
-        .space
-        .output_geometry(&server.output)
+        .logical_output_geometry()
         .map_or(0, |rect| rect.size.h);
     let work_height = map.non_exclusive_zone().size.h;
     let mapped_layers = map

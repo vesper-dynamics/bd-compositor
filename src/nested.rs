@@ -47,6 +47,7 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
     )?;
     let initial = backend.window_size();
     let (mut display, mut server) = Server::new(initial.w, initial.h)?;
+    server.set_nested_scale(config.nested_scale.unwrap_or_default());
     server.enable_dmabuf(backend.renderer());
     if config.screencopy {
         server.enable_screencopy();

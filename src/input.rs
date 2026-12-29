@@ -195,6 +195,9 @@ impl Server {
             });
         }
         if let Some(window) = self.fullscreen_window() {
+            if let Some(hit) = self.layer_hit(location, &[Layer::Overlay]) {
+                return Some(hit);
+            }
             let origin = self.space.element_location(&window)? - window.geometry().loc;
             return window
                 .surface_under(location - origin.to_f64(), WindowSurfaceType::ALL)
@@ -536,19 +539,26 @@ impl Server {
                 if delta.x != 0. || delta.y != 0. || raw.x != 0. || raw.y != 0. {
                     self.idle.activity(std::time::Instant::now());
                 }
-                self.relative_pointer_motion(delta, event.delta_unaccel(), event.time());
+                let scale = self.output.current_scale().fractional_scale();
+                let delta: Point<f64, Logical> = (delta.x / scale, delta.y / scale).into();
+                let raw: Point<f64, Logical> = (raw.x / scale, raw.y / scale).into();
+                self.relative_pointer_motion(delta, raw, event.time());
                 let p = pointer.current_location() + delta;
                 self.motion(
                     (
-                        p.x.clamp(0., f64::from((size.w - 1).max(0))),
-                        p.y.clamp(0., f64::from((size.h - 1).max(0))),
+                        p.x.clamp(0., crate::nested_scale::logical_last_pixel(size.w, scale)),
+                        p.y.clamp(0., crate::nested_scale::logical_last_pixel(size.h, scale)),
                     )
                         .into(),
                     event.time_msec(),
                 );
             }
             InputEvent::PointerMotionAbsolute { event } => {
-                let position = event.position_transformed(size);
+                // Backend absolute coordinates are transformed against the
+                // physical framebuffer and divided by the actual output scale.
+                let pixels = event.position_transformed(size);
+                let scale = self.output.current_scale().fractional_scale();
+                let position = crate::nested_scale::pointer_from_physical(pixels, size, scale);
                 if self
                     .seat
                     .get_pointer()

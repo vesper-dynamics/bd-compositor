@@ -227,3 +227,13 @@ The optional sibling [bd-lock](https://github.com/vesper-dynamics/bd-lock)
 probe runs only as part of the private test:
 `./scripts/lock-protocol-smoke`. There is no real authentication or production
 screen-lock guarantee. See [HANDOFF](HANDOFF.md).
+
+### Explicit nested output scale
+
+`bd-compositor --nested --scale 1.25` opts into scaled logical coordinates
+without changing host settings. Accepted decimal values are 1–3 in
+increments of 1/120; the default remains 1×. Fractional-scale and viewporter
+clients receive the actual scale, not a nominal hint. Screenshots return
+physical pixels even when capture regions are specified in logical pixels.
+Native DRM scaling and scaled XWayland are explicitly unavailable, and
+tearing remains unsupported. See [the verified scale contract](docs/nested-scale.md).

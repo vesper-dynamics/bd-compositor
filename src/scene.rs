@@ -3,14 +3,17 @@ use crate::server::Server;
 use smithay::{
     backend::renderer::{
         Color32F, Frame, Renderer,
-        element::{AsRenderElements, Kind, surface::render_elements_from_surface_tree},
+        element::{
+            AsRenderElements, Kind,
+            surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+        },
         gles::{GlesRenderer, GlesTarget},
         sync::SyncPoint,
         utils::draw_render_elements,
     },
     desktop::{layer_map_for_output, utils::send_frames_surface_tree},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
-    utils::{IsAlive, Physical, Rectangle, Size, Transform},
+    utils::{IsAlive, Logical, Physical, Rectangle, Size, Transform},
     wayland::compositor::with_states,
 };
 use std::time::Duration;
@@ -36,10 +39,9 @@ pub(crate) fn render(
         draw_drag_icon,
     } = options;
     let damage = Rectangle::from_size(size);
+    let scale = server.output.current_scale().fractional_scale();
     if server.lock.active() {
-        let elements: Vec<
-            smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement<GlesRenderer>,
-        > = server
+        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = server
             .lock
             .surface()
             .map(|surface| {
@@ -47,7 +49,7 @@ pub(crate) fn render(
                     renderer,
                     surface,
                     (0, 0),
-                    1.0,
+                    scale,
                     1.0,
                     Kind::Unspecified,
                 )
@@ -55,32 +57,40 @@ pub(crate) fn render(
             .unwrap_or_default();
         let mut frame = renderer.render(framebuffer, size, transform)?;
         frame.clear(Color32F::new(0., 0., 0., 1.), &[damage])?;
-        draw_render_elements(&mut frame, 1.0, &elements, &[damage])?;
+        draw_render_elements(&mut frame, scale, &elements, &[damage])?;
         return Ok(frame.finish()?);
     }
-    let mut elements = if let Some(window) = server.fullscreen_window() {
-        let origin =
-            server.space.element_location(&window).unwrap_or_default() - window.geometry().loc;
-        window.render_elements(
-            renderer,
-            origin.to_physical_precise_round(1.0),
-            1.0.into(),
-            1.0,
-        )
-    } else {
-        server
-            .space
-            .render_elements_for_output(renderer, &server.output, 1.0)?
-    };
+    let mut elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
+    for placed in crate::scene_layout::roots(server) {
+        let location = placed.origin.to_physical_precise_round(scale);
+        match placed.root {
+            crate::scene_layout::SceneRoot::Window(window) => elements.extend(
+                window.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
+                    renderer,
+                    location,
+                    scale.into(),
+                    1.0,
+                ),
+            ),
+            crate::scene_layout::SceneRoot::Layer(layer) => elements.extend(
+                layer.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
+                    renderer,
+                    location,
+                    scale.into(),
+                    1.0,
+                ),
+            ),
+        }
+    }
     if draw_drag_icon
         && let Some(drag) = &server.data_drag
         && let Some(icon) = drag.icon.as_ref().filter(|icon| icon.alive())
         && let Some(pointer) = server.seat.get_pointer()
     {
         let location =
-            (pointer.current_location() + drag.offset.to_f64()).to_physical_precise_round(1.0);
+            (pointer.current_location() + drag.offset.to_f64()).to_physical_precise_round(scale);
         let icon_elements =
-            render_elements_from_surface_tree(renderer, icon, location, 1.0, 1.0, Kind::Cursor);
+            render_elements_from_surface_tree(renderer, icon, location, scale, 1.0, Kind::Cursor);
         elements.splice(0..0, icon_elements);
     }
     if let CursorImageStatus::Surface(surface) = cursor
@@ -94,24 +104,37 @@ pub(crate) fn render(
                 .unwrap_or_default()
         });
         let location =
-            (pointer.current_location() - hotspot.to_f64()).to_physical_precise_round(1.0);
-        let cursor_elements =
-            render_elements_from_surface_tree(renderer, surface, location, 1.0, 1.0, Kind::Cursor);
+            (pointer.current_location() - hotspot.to_f64()).to_physical_precise_round(scale);
+        let cursor_elements = render_elements_from_surface_tree(
+            renderer,
+            surface,
+            location,
+            scale,
+            1.0,
+            Kind::Cursor,
+        );
         elements.splice(0..0, cursor_elements);
     }
     let mut frame = renderer.render(framebuffer, size, transform)?;
     frame.clear(Color32F::new(0.07, 0.06, 0.09, 1.0), &[damage])?;
-    draw_render_elements(&mut frame, 1.0, &elements, &[damage])?;
+    draw_render_elements(&mut frame, scale, &elements, &[damage])?;
     if draw_named_cursor
         && matches!(cursor, CursorImageStatus::Named(_))
         && let Some(pointer) = server.seat.get_pointer()
     {
-        let p = pointer.current_location().to_i32_round();
+        let p = pointer.current_location();
         // High-contrast fallback pointer; client cursor surfaces retain their hotspots.
-        let outline = Rectangle::new(p.to_physical(1), (9, 15).into());
+        let outline = Rectangle::new(
+            p.to_physical_precise_round(scale),
+            smithay::utils::Size::<f64, Logical>::from((9., 15.))
+                .to_physical(scale)
+                .to_i32_round(),
+        );
         let inset = Rectangle::new(
-            (p + smithay::utils::Point::from((1, 1))).to_physical(1),
-            (5, 10).into(),
+            (p + smithay::utils::Point::from((1., 1.))).to_physical_precise_round(scale),
+            smithay::utils::Size::<f64, Logical>::from((5., 10.))
+                .to_physical(scale)
+                .to_i32_round(),
         );
         if let Some(rect) = outline.intersection(damage) {
             frame.clear(Color32F::new(0., 0., 0., 1.), &[rect])?;

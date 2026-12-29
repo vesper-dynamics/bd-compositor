@@ -96,9 +96,9 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
         }
     }
 }
-#[test]
-fn preferred_scale_is_real_one_and_viewport_controls_logical_size() {
+fn exercise(scale_text: &str, expected: u32, logical: (i32, i32)) {
     let (mut display, mut server) = Server::new(320, 200).unwrap();
+    server.set_nested_scale(crate::nested_scale::NestedScale::parse(scale_text).unwrap());
     let (a, b) = UnixStream::pair().unwrap();
     server.insert_client(a).unwrap();
     let (mapped_tx, mapped_rx) = mpsc::channel();
@@ -129,7 +129,7 @@ fn preferred_scale_is_real_one_and_viewport_controls_logical_size() {
         let _top = xdg.get_toplevel(&qh, ());
         root.commit();
         queue.roundtrip(&mut state).unwrap();
-        assert_eq!(state.scales, [120]);
+        assert_eq!(state.scales, [expected]);
         let path = std::env::temp_dir().join(format!(
             "bd-scale-fixture-{}-{}",
             std::process::id(),
@@ -158,7 +158,7 @@ fn preferred_scale_is_real_one_and_viewport_controls_logical_size() {
         queue.roundtrip(&mut state).unwrap();
         assert_eq!(
             state.scales,
-            [120],
+            [expected],
             "resize must not fabricate scale changes"
         );
     });
@@ -167,7 +167,14 @@ fn preferred_scale_is_real_one_and_viewport_controls_logical_size() {
         display.dispatch_clients(&mut server).unwrap();
         server.refresh();
         if mapped_rx.try_recv().is_ok() {
-            assert_eq!(server.output.current_scale().fractional_scale(), 1.0);
+            assert_eq!(
+                server.output.current_scale().fractional_scale(),
+                f64::from(expected) / 120.
+            );
+            assert_eq!(
+                server.space.output_geometry(&server.output).unwrap().size,
+                logical.into()
+            );
             let window = server.space.elements().next().unwrap();
             let root = window.toplevel().unwrap().wl_surface();
             let view = with_renderer_surface_state(root, |state| {
@@ -181,7 +188,14 @@ fn preferred_scale_is_real_one_and_viewport_controls_logical_size() {
                 (120, 80).into()
             );
             server.resize((640, 480).into());
-            assert_eq!(server.output.current_scale().fractional_scale(), 1.0);
+            assert_eq!(
+                server.output.current_scale().fractional_scale(),
+                f64::from(expected) / 120.
+            );
+            assert_eq!(
+                server.space.output_geometry(&server.output).unwrap().size.w,
+                logical.0 * 2
+            );
             resized_tx.send(()).unwrap();
         }
         display.flush_clients().unwrap();
@@ -189,4 +203,13 @@ fn preferred_scale_is_real_one_and_viewport_controls_logical_size() {
     }
     assert!(child.is_finished());
     child.join().unwrap();
+}
+
+#[test]
+fn preferred_scale_is_real_one_and_viewport_controls_logical_size() {
+    exercise("1", 120, (320, 200));
+}
+#[test]
+fn nested_fractional_scale_and_viewport_preserve_geometry_across_resize() {
+    exercise("1.25", 150, (256, 160));
 }

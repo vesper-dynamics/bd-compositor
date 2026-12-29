@@ -30,11 +30,11 @@ use std::{
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MIN_INTERVAL: Duration = Duration::from_millis(100);
-type Region = Rectangle<i32, Logical>;
+type Region = Rectangle<i32, Physical>;
 
 pub(crate) struct FrameData {
     region: Option<Region>,
-    output_size: Size<i32, Logical>,
+    geometry: CaptureGeometry,
     cursor: bool,
     used: AtomicBool,
 }
@@ -57,25 +57,62 @@ impl Default for CaptureState {
     }
 }
 
-fn region_for(size: Size<i32, Logical>, requested: Option<(i32, i32, i32, i32)>) -> Option<Region> {
-    if size.w <= 0 || size.h <= 0 || bytes(size.w, size.h)? > MAX_BYTES {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CaptureGeometry {
+    logical: Size<i32, Logical>,
+    physical: Size<i32, Physical>,
+    scale_120: u32,
+}
+fn region_for(
+    geometry: CaptureGeometry,
+    requested: Option<(i32, i32, i32, i32)>,
+) -> Option<Region> {
+    let physical = geometry.physical;
+    let logical = geometry.logical;
+    if physical.w <= 0
+        || physical.h <= 0
+        || logical.w <= 0
+        || logical.h <= 0
+        || geometry.scale_120 == 0
+        || bytes(physical.w, physical.h)? > MAX_BYTES
+    {
         return None;
     }
-    let (x, y, w, h) = requested.unwrap_or((0, 0, size.w, size.h));
+    if requested.is_none() {
+        return Some(Rectangle::from_size(physical));
+    }
+    let (x, y, w, h) = requested?;
     if w <= 0 || h <= 0 {
         return None;
     }
     let left = i64::from(x).max(0);
     let top = i64::from(y).max(0);
-    let right = (i64::from(x) + i64::from(w)).min(i64::from(size.w));
-    let bottom = (i64::from(y) + i64::from(h)).min(i64::from(size.h));
+    let right = (i64::from(x) + i64::from(w)).min(i64::from(logical.w));
+    let bottom = (i64::from(y) + i64::from(h)).min(i64::from(logical.h));
     if right <= left || bottom <= top {
         return None;
     }
-    Some(Rectangle::new(
-        (left as i32, top as i32).into(),
-        ((right - left) as i32, (bottom - top) as i32).into(),
-    ))
+    // Convert both clipped logical endpoints once. Adjacent crops share an
+    // identical rounded boundary; clamp the last partial logical pixel to
+    // the true framebuffer extents.
+    let edge = |value: i64, maximum: i32| {
+        ((value * i64::from(geometry.scale_120) + 60) / 120).clamp(0, i64::from(maximum)) as i32
+    };
+    let l = edge(left, physical.w);
+    let t = edge(top, physical.h);
+    // xdg-output rounds logical extents to nearest; the outermost partial
+    // pixel strip still belongs to the physical output at that boundary.
+    let r = if right == i64::from(logical.w) {
+        physical.w
+    } else {
+        edge(right, physical.w)
+    };
+    let b = if bottom == i64::from(logical.h) {
+        physical.h
+    } else {
+        edge(bottom, physical.h)
+    };
+    (l < r && t < b).then_some(Rectangle::new((l, t).into(), (r - l, b - t).into()))
 }
 fn bytes(w: i32, h: i32) -> Option<usize> {
     usize::try_from(w)
@@ -99,12 +136,19 @@ fn buffer_range(
     let end = offset.checked_add(bytes(data.width, data.height)?)?;
     (end <= pool_len).then_some(offset..end)
 }
-fn current_size(server: &Server) -> Size<i32, Logical> {
-    server
-        .space
-        .output_geometry(&server.output)
-        .map(|r| r.size)
-        .unwrap_or_default()
+fn current_geometry(server: &Server) -> CaptureGeometry {
+    CaptureGeometry {
+        logical: server
+            .logical_output_geometry()
+            .map(|r| r.size)
+            .unwrap_or_default(),
+        physical: server
+            .output
+            .current_mode()
+            .map(|mode| mode.size)
+            .unwrap_or_default(),
+        scale_120: (server.output.current_scale().fractional_scale() * 120.).round() as u32,
+    }
 }
 
 impl Server {
@@ -133,7 +177,7 @@ impl Server {
             pending.frame.failed();
             return;
         };
-        if current_size(self) != data.output_size {
+        if self.lock.active() || current_geometry(self) != data.geometry {
             pending.frame.failed();
             return;
         }
@@ -195,15 +239,16 @@ impl Dispatch<manager::ZwlrScreencopyManagerV1, ()> for Server {
             Destroy => return,
             _ => return,
         };
-        let size = current_size(state);
-        let selected = (Output::from_resource(&output).as_ref() == Some(&state.output))
-            .then(|| region_for(size, requested))
-            .flatten();
+        let geometry = current_geometry(state);
+        let selected = (!state.lock.active()
+            && Output::from_resource(&output).as_ref() == Some(&state.output))
+        .then(|| region_for(geometry, requested))
+        .flatten();
         let resource = init.init(
             new,
             FrameData {
                 region: selected,
-                output_size: size,
+                geometry,
                 cursor: cursor == 1,
                 used: AtomicBool::new(false),
             },
@@ -286,7 +331,7 @@ fn render_capture(
     region: Region,
     buffer: &WlBuffer,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let size: Size<i32, Physical> = (data.output_size.w, data.output_size.h).into();
+    let size = data.geometry.physical;
     let mut offscreen: GlesRenderbuffer =
         renderer.create_buffer(Fourcc::Argb8888, (size.w, size.h).into())?;
     let mut target = renderer.bind(&mut offscreen)?;
@@ -363,14 +408,28 @@ fn write_shm(
 }
 #[test]
 fn capture_clips_and_rejects_overflow() {
-    let size = (3440, 1440).into();
+    let size = CaptureGeometry {
+        logical: (3440, 1440).into(),
+        physical: (3440, 1440).into(),
+        scale_120: 120,
+    };
     assert_eq!(
         region_for(size, Some((-10, -20, 100, 100))).unwrap(),
         Rectangle::new((0, 0).into(), (90, 80).into())
     );
     assert!(region_for(size, Some((i32::MAX, 0, i32::MAX, 20))).is_none());
     assert!(region_for(size, Some((0, 0, -1, 10))).is_none());
-    assert!(region_for((32768, 32768).into(), None).is_none());
+    assert!(
+        region_for(
+            CaptureGeometry {
+                logical: (32768, 32768).into(),
+                physical: (32768, 32768).into(),
+                scale_120: 120
+            },
+            None
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -407,5 +466,40 @@ fn validates_exact_buffer_attributes_and_bounds() {
             region
         )
         .is_none()
+    );
+}
+
+#[test]
+fn scaled_capture_has_physical_geometry_and_shared_edges() {
+    let geometry = CaptureGeometry {
+        logical: (1024, 611).into(),
+        physical: (1280, 764).into(),
+        scale_120: 150,
+    };
+    assert_eq!(
+        region_for(geometry, None).unwrap(),
+        Rectangle::from_size((1280, 764).into())
+    );
+    assert_eq!(
+        region_for(geometry, Some((0, 0, 80, 60))).unwrap().size,
+        (100, 75).into()
+    );
+    assert_eq!(
+        region_for(geometry, Some((-5, -5, 85, 65))).unwrap().size,
+        (100, 75).into()
+    );
+    assert!(region_for(geometry, Some((1023, 611, 10, 10))).is_none());
+    assert_eq!(
+        region_for(geometry, Some((1023, 610, 10, 10))).unwrap(),
+        Rectangle::new((1279, 763).into(), (1, 1).into())
+    );
+    let odd = CaptureGeometry {
+        logical: (255, 255).into(),
+        physical: (766, 766).into(),
+        scale_120: 360,
+    };
+    assert_eq!(
+        region_for(odd, Some((0, 0, 255, 255))).unwrap().size,
+        (766, 766).into()
     );
 }

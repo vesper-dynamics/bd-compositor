@@ -4,13 +4,13 @@ use smithay::{
     backend::{allocator::dmabuf::Dmabuf, renderer::ImportDma},
     desktop::{PopupManager, Space, Window, layer_map_for_output},
     input::{Seat, SeatState},
-    output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
+    output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{
         Display, DisplayHandle,
         backend::{ClientData, ClientId, DisconnectReason},
         protocol::wl_surface::WlSurface,
     },
-    utils::{Logical, Size, Transform},
+    utils::{Logical, Rectangle, Size, Transform},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
         dmabuf::{DmabufState, ImportNotifier},
@@ -191,7 +191,20 @@ impl Server {
         Ok(())
     }
 
-    pub(crate) fn resize(&mut self, size: Size<i32, Logical>) {
+    // The mode size is always physical framebuffer pixels; scale is a
+    // separate output property and survives host window resizes.
+    pub(crate) fn set_nested_scale(&mut self, scale: crate::nested_scale::NestedScale) {
+        self.fail_pending_capture();
+        self.output
+            .change_current_state(None, None, Some(scale.output_scale()), None);
+        layer_map_for_output(&self.output).arrange();
+        self.reflow_windows();
+        if let Some(rect) = self.logical_output_geometry() {
+            self.configure_lock(rect.size);
+        }
+    }
+
+    pub(crate) fn resize(&mut self, size: Size<i32, smithay::utils::Physical>) {
         if size.w <= 0 || size.h <= 0 {
             return;
         }
@@ -207,13 +220,32 @@ impl Server {
         self.output.change_current_state(
             Some(mode),
             Some(Transform::Normal),
-            Some(Scale::Integer(1)),
+            Some(self.output.current_scale()),
             Some((0, 0).into()),
         );
         self.output.set_preferred(mode);
         layer_map_for_output(&self.output).arrange();
         self.reflow_windows();
-        self.configure_lock(mode.size.to_logical(1));
+        if let Some(rect) = self.logical_output_geometry() {
+            self.configure_lock(rect.size);
+        }
+    }
+
+    /// The logical extent as advertised by xdg-output and used by LayerMap.
+    /// Space internally rounds up coverage for rendering, whereas the protocol
+    /// and layer arrangement round to the nearest logical pixel.
+    pub(crate) fn logical_output_geometry(&self) -> Option<Rectangle<i32, Logical>> {
+        let placement = self.space.output_geometry(&self.output)?;
+        let mode = self.output.current_mode()?;
+        let size = mode
+            .size
+            .to_f64()
+            .to_logical(self.output.current_scale().fractional_scale())
+            .to_i32_round();
+        Some(Rectangle::new(
+            placement.loc,
+            self.output.current_transform().transform_size(size),
+        ))
     }
 
     // Advertise only formats supported by the actual nested renderer.

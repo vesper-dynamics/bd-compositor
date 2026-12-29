@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Actual fractional nested output in a disposable virtual KWin seat. No host
+# display, input device, DRM, system config, audio or user application access.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+if [[ "${1:-}" != --isolated ]]; then
+    [[ $# == 0 ]] || exit 2
+    CARGO_TARGET_DIR="$root/target" cargo build --locked --bin bd-compositor --example screencopy-fixture
+    test -x ../bd-desktop/target/debug/bd-desktop || { echo "Build the sibling bd-desktop debug executable first" >&2; exit 2; }
+    logs=$(mktemp -d "$root/target/scale-smoke.XXXXXX")
+    echo "Private scaled smoke logs: $logs"
+    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
+        set -e
+        mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
+        mkdir -m1777 /tmp/.X11-unix
+        exec "$1" --isolated "$2"
+    ' bash "$root/scripts/scale-smoke" "$logs"
+fi
+test "$$" = 1
+test "$(id -u)" = 0
+test "$(stat -f -c %T /tmp)" = tmpfs
+test ! -e /tmp/.X0-lock
+logs=$2
+tmp=$(mktemp -d /tmp/bd-capture-smoke.XXXXXX)
+mkdir -p "$tmp"/{home,run,config,cache,data}; chmod 700 "$tmp/run"
+trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
+cat >"$tmp/smoke.sh" <<'INNER'
+set -euo pipefail
+host= comp=
+cleanup() {
+    for pid in "${comp:-}" "${host:-}"; do [[ -z "$pid" ]] || kill -TERM "$pid" 2>/dev/null || true; done
+    sleep .2
+    for pid in "${comp:-}" "${host:-}"; do [[ -z "$pid" ]] || kill -KILL "$pid" 2>/dev/null || true; done
+}
+trap cleanup EXIT
+kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 &
+host=$!
+for i in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; kill -0 "$host"; sleep .1; done
+test -S "$XDG_RUNTIME_DIR/bd-host"
+wait_for_compositor() {
+    for i in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-dragon-1" ]] && break; kill -0 "$comp"; sleep .1; done
+    test -S "$XDG_RUNTIME_DIR/bd-dragon-1"
+}
+WAYLAND_DISPLAY=bd-host "$COMP" --nested --scale 1.25 --screencopy on >"$TMPROOT/capture.log" 2>&1 &
+comp=$!
+wait_for_compositor
+WAYLAND_DISPLAY=bd-dragon-1 BD_CAPTURE_FIXTURE=private BD_CAPTURE_SCALE_120=150 BD_CAPTURE_FULLSCREEN_OVERLAY=private "$FIXTURE"
+kill -0 "$comp"
+kill -TERM "$comp"
+wait "$comp"; comp=
+test ! -e "$XDG_RUNTIME_DIR/bd-dragon-1"
+WAYLAND_DISPLAY=bd-host "$COMP" --nested --scale 1.25     --shell-program "$DESKTOP" --shell-arg --panel --shell-arg --reserve     --shell-arg --live-tasks --shell-arg --panel-edge --shell-arg bottom >"$TMPROOT/shell.log" 2>&1 &
+comp=$!
+wait_for_compositor
+python3 - "$comp" <<'PY'
+import json,socket,sys,time
+pid=sys.argv[1]
+for _ in range(120):
+    try:
+        for c in open(f"/proc/{pid}/task/{pid}/children").read().split():
+            env=dict(x.split(b"=",1) for x in open(f"/proc/{c}/environ","rb").read().split(b"\0") if b"="in x)
+            path,token=env.get(b"BD_CONTROL_SOCKET"),env.get(b"BD_CONTROL_TOKEN")
+            if not path or not token:continue
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(.5);s.connect(path)
+                s.sendall(json.dumps({"version":1,"token":token.decode(),"action":{"kind":"snapshot"}}).encode()+b"\n")
+                state=json.loads(s.makefile("rb").readline())
+            if state.get("ok") and state.get("mapped_layers",0)>0:
+                assert state["output_height"] == 640, state
+                assert state["output_height"] - state["work_height"] == 44, state
+                print("PASS actual 1.25× GPUI panel reserves 44 logical pixels on 640px logical output")
+                raise SystemExit(0)
+    except (OSError,ValueError,KeyError):pass
+    time.sleep(.05)
+raise SystemExit("Scaled shell did not map and reserve space")
+PY
+kill -0 "$comp"
+INNER
+env -i PATH=/usr/bin:/bin USER=fixture HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen TMPROOT="$tmp" COMP="$root/target/debug/bd-compositor" FIXTURE="$root/target/debug/examples/screencopy-fixture" DESKTOP="$root/../bd-desktop/target/debug/bd-desktop" timeout -k 2s 30s dbus-run-session -- bash "$tmp/smoke.sh" 2>"$tmp/session.log"

@@ -23,6 +23,7 @@ pub struct LaunchConfig {
     pub(crate) screencopy: bool,
     pub(crate) media_keys: bool,
     pub(crate) xwayland: bool,
+    pub(crate) nested_scale: Option<crate::nested_scale::NestedScale>,
     pub(crate) shortcuts: crate::shortcuts::Shortcuts,
 }
 impl LaunchConfig {
@@ -37,6 +38,9 @@ impl LaunchConfig {
                 return Err("empty launch argument".into());
             }
             match pair[0].as_str() {
+                "--scale" if config.nested_scale.is_none() => {
+                    config.nested_scale = Some(crate::nested_scale::NestedScale::parse(&value)?);
+                }
                 "--shortcuts" if !shortcuts_set => {
                     config.shortcuts =
                         crate::shortcuts::Shortcuts::read(std::path::Path::new(&value))?;
@@ -86,6 +90,13 @@ impl LaunchConfig {
         }
         if !remainder.is_empty() {
             return Err("missing launch option value".into());
+        }
+        if config.xwayland
+            && config
+                .nested_scale
+                .is_some_and(|scale| scale != Default::default())
+        {
+            return Err("scaled nested output and XWayland are not yet supported together".into());
         }
         if config.media_keys && config.shell.is_none() {
             return Err("media keys require an explicitly configured shell".into());

@@ -25,7 +25,7 @@ pub(crate) struct InputAuthority {
 impl Server {
     pub(crate) fn position_popup(&self, popup: &PopupSurface, positioner: PositionerState) {
         let kind = PopupKind::Xdg(popup.clone());
-        let output = self.space.output_geometry(&self.output);
+        let output = self.logical_output_geometry();
         let root = find_popup_root_surface(&kind).ok();
         let root_origin = root
             .as_ref()

@@ -58,6 +58,8 @@ impl Server {
         self.cancel_data_drag(0);
         self.remember_floating(window);
         let stacking: Vec<_> = self.space.elements().cloned().collect();
+        let work = layer_map_for_output(&self.output).non_exclusive_zone();
+        let output = self.logical_output_geometry().unwrap_or(work);
         let Some(entry) = self
             .windows
             .iter_mut()
@@ -69,8 +71,6 @@ impl Server {
             entry.before_fullscreen = entry.placement;
         }
         entry.placement = next;
-        let work = layer_map_for_output(&self.output).non_exclusive_zone();
-        let output = self.space.output_geometry(&self.output).unwrap_or(work);
         let rect = match next {
             Placement::Floating => entry.floating,
             Placement::Fullscreen => output,

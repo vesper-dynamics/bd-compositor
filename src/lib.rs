@@ -13,10 +13,12 @@ mod media_keys;
 #[cfg(feature = "drm")]
 pub mod native;
 pub mod nested;
+mod nested_scale;
 mod pointer_extensions;
 mod popup;
 mod protocol;
 mod scene;
+mod scene_layout;
 mod screencopy;
 mod selection;
 pub mod server;

@@ -49,6 +49,7 @@ impl Config {
         }
         for pair in pairs {
             match pair[0].as_str() {
+                "--scale" => return Err("output scaling is currently nested-only".into()),
                 "--device" if config.device.is_none() && !pair[1].is_empty() => {
                     config.device = Some(pair[1].clone().into())
                 }

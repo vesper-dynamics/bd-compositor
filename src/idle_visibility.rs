@@ -3,16 +3,12 @@
 use crate::server::Server;
 use smithay::{
     backend::renderer::utils::RendererSurfaceStateUserData,
-    desktop::{
-        LayerSurface, PopupManager, Window, layer_map_for_output,
-        space::{RenderZindex, SpaceElement},
-    },
+    desktop::{LayerSurface, PopupManager, Window},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{IsAlive, Logical, Point, Rectangle},
     wayland::{
         compositor::{TraversalAction, with_surface_tree_downward},
         seat::WaylandFocus,
-        shell::wlr_layer::Layer,
     },
 };
 
@@ -226,61 +222,24 @@ fn rectangle(position: Position, rectangle: Rectangle<i32, Logical>) -> Option<R
 }
 
 pub(crate) fn any_visible(server: &Server, targets: Vec<&WlSurface>) -> bool {
-    let Some(output) = server.space.output_geometry(&server.output) else {
+    let Some(output) = server.logical_output_geometry() else {
         return false;
     };
     let Some(bounds) = rectangle(add((0, 0), output.loc), output) else {
         return false;
     };
     let mut visible = Visibility::new(targets, bounds);
-    if let Some(fullscreen) = server.fullscreen_window() {
-        if let Some(location) = server.space.element_location(&fullscreen) {
-            visible.window(
-                &fullscreen,
-                sub(add((0, 0), location), fullscreen.geometry().loc),
-            );
-        }
-        return visible.found;
-    }
-
-    // Space's windows are iterated in reverse stacking order; layers use
-    // their declared z-index and logical arrangement, not their claim alone.
-    enum Root<'a> {
-        Window(&'a Window),
-        Layer(&'a LayerSurface),
-    }
-    let layers = layer_map_for_output(&server.output);
-    let mut roots: Vec<(u8, Root<'_>)> = server
-        .space
-        .elements()
-        .rev()
-        .map(|window| (window.z_index(), Root::Window(window)))
-        .collect();
-    roots.extend(layers.layers().rev().map(|layer| {
-        let z = match layer.layer() {
-            Layer::Background => RenderZindex::Background,
-            Layer::Bottom => RenderZindex::Bottom,
-            Layer::Top => RenderZindex::Top,
-            Layer::Overlay => RenderZindex::Overlay,
-        };
-        (z as u8, Root::Layer(layer))
-    }));
-    roots.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-    for (_, root) in roots {
+    // Use exactly the same ordered roots/origins as rendering, including
+    // passive fullscreen overlays. Subsurface and opaque geometry is sampled
+    // from committed logical surface state.
+    for placed in crate::scene_layout::roots(server) {
         if visible.done() {
             break;
         }
-        match root {
-            Root::Window(window) => {
-                if let Some(location) = server.space.element_location(window) {
-                    visible.window(window, sub(add((0, 0), location), window.geometry().loc));
-                }
-            }
-            Root::Layer(layer) => {
-                if let Some(geometry) = layers.layer_geometry(layer) {
-                    visible.layer(layer, sub(add((0, 0), geometry.loc), layer.bbox().loc));
-                }
-            }
+        let origin = add((0, 0), placed.origin);
+        match placed.root {
+            crate::scene_layout::SceneRoot::Window(window) => visible.window(&window, origin),
+            crate::scene_layout::SceneRoot::Layer(layer) => visible.layer(&layer, origin),
         }
     }
     visible.found && visible.bounded

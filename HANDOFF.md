@@ -105,3 +105,29 @@ a 120×80 logical viewport/geometry. Output resize preserved preferred scale
 120/120. Default/DRM checks passed 37/42 unit/protocol tests plus the startup
 CLI test; external lock probe remains explicitly ignored by the normal suite.
 No physical output, host display or credential access.
+
+Nested fractional scale + layer layout milestone: opt-in `--scale DECIMAL`
+accepts 1–3 inclusive in protocol units of 1/120, default remains 1×. The
+output advertises its actual preferred fractional scale and supports viewport
+destination geometry. Mode/framebuffer remains physical, logical output size
+matches xdg-output and layer arrangement (nearest-pixel rounding), and the
+input backend converts physical motion into logical seat coordinates. Renderer
+damage and screenshot buffers are physical; region requests are logical and
+clipped/rounded at shared pixel boundaries including partial outer pixels.
+The prior layer renderer positioned layers by bbox rather than the arranged
+LayerMap geometry; rendering and inhibitor visibility now share stable
+front-to-back roots with actual geometry. Fullscreen suppresses background,
+bottom and top layers while Overlay stays above the fullscreen client;
+pointer hit-testing follows that policy.
+
+Private virtual KWin at 1.25× verified actual preferred scale 150, scaled
+viewport and screenshot crop 100×75 physical for 80×60 logical, exact
+red/blue orientation, full capture matching physical wl_output mode, cursor
+overlay, actual arranged overlay/top layer positions before fullscreen and
+overlay-only above fullscreen. Actual GPUI panel reserved 44 logical pixels
+on 640-logical-height output. Independently, bd-desktop's appearance smoke
+verified real bottom-center OSD and live wallpaper. The default 1× capture
+smoke also passed. Default/DRM checks pass 41/46 unit/protocol tests plus two
+CLI tests, one explicit lock probe ignored. Both native scale and scaled
+XWayland are refused before backend access. No mixed-DPI, runtime scale
+change, physical DRM scaling, or asynchronous tearing mode is claimed.
