@@ -115,6 +115,7 @@ impl Server {
         self.pending_launch = None;
         self.media_keys.clear();
         self.input_authority = None;
+        self.clear_activation();
         self.cancel_data_drag(0);
         self.finish_drag();
         if let Some(mut grab) = self.popup_grab.take() {

@@ -292,6 +292,7 @@ fn render_capture(
     let mut target = renderer.bind(&mut offscreen)?;
     let cursor = match (&server.cursor, data.cursor) {
         (_, false) => CursorImageStatus::Hidden,
+        (_, true) if server.pointer_locked() => CursorImageStatus::Hidden,
         (CursorImageStatus::Surface(surface), true) if !surface.alive() => {
             CursorImageStatus::default_named()
         }

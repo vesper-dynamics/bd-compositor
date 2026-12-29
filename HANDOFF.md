@@ -1,3 +1,18 @@
+# Native gaming input and deliberate activation checkpoint
+
+Native libinput now has Smithay-backed pointer constraints and relative motion
+with original accelerated/raw deltas and microsecond timestamp; no fake raw
+events or host grabs in the nested absolute-only Winit backend. Actual private
+socket tests verify locked absolute suppression, committed hint release,
+confinement, persistent and one-shot workspace lifetime. Both backends offer
+bounded single-use xdg activation validated against focused-source seat and
+recent forwarded serial authority, current workspace and optional app ID.
+An unmapped registered target is revalidated on first map; expired, duplicated,
+replayed and cross-workspace grants are refused. Lock/VT pause revoke grants
+and constraints, no production lock activation introduced. Opt-in media queue
+also relays volume_up/down/mute only; it never mutates host audio. Physical
+hardware/accelerated gaming and XWayland confinement remain unverified.
+
 # Task-list lifecycle regression
 
 The compositor now explicitly takes and closes each foreign-toplevel handle

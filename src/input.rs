@@ -92,11 +92,11 @@ fn configured_shortcut(
     }
 }
 
-struct Hit {
-    surface: WlSurface,
-    origin: Point<f64, Logical>,
+pub(crate) struct Hit {
+    pub(crate) surface: WlSurface,
+    pub(crate) origin: Point<f64, Logical>,
     keyboard: Option<WlSurface>,
-    window: Option<smithay::desktop::Window>,
+    pub(crate) window: Option<smithay::desktop::Window>,
 }
 impl Server {
     fn layer_hit(&self, location: Point<f64, Logical>, layers: &[Layer]) -> Option<Hit> {
@@ -185,7 +185,7 @@ impl Server {
             top.send_pending_configure();
         }
     }
-    fn hit(&self, location: Point<f64, Logical>) -> Option<Hit> {
+    pub(crate) fn hit(&self, location: Point<f64, Logical>) -> Option<Hit> {
         if self.lock.active() {
             return self.lock_hit(location).map(|(surface, origin)| Hit {
                 surface,
@@ -222,6 +222,9 @@ impl Server {
         self.layer_hit(location, &[Layer::Bottom, Layer::Background])
     }
     pub(crate) fn motion(&mut self, location: Point<f64, Logical>, time: u32) {
+        let Some(location) = self.constrain_motion(location) else {
+            return;
+        };
         let pointer = self.seat.get_pointer().expect("registered nested pointer");
         if let Some(drag) = &self.drag {
             if pointer.is_grabbed() && drag.window().alive() {
@@ -298,6 +301,7 @@ impl Server {
             },
         );
         pointer.frame(self);
+        self.refresh_pointer_extensions();
     }
     pub(crate) fn button(&mut self, button: u32, state: ButtonState, time: u32) {
         if state == ButtonState::Pressed {
@@ -409,6 +413,9 @@ impl Server {
                                 keysyms::KEY_XF86AudioPrev => Some(MediaKey::Previous),
                                 keysyms::KEY_XF86AudioNext => Some(MediaKey::Next),
                                 keysyms::KEY_XF86AudioStop => Some(MediaKey::Stop),
+                                keysyms::KEY_XF86AudioRaiseVolume => Some(MediaKey::VolumeUp),
+                                keysyms::KEY_XF86AudioLowerVolume => Some(MediaKey::VolumeDown),
+                                keysyms::KEY_XF86AudioMute => Some(MediaKey::VolumeMute),
                                 _ => None,
                             };
                             if let Some(media) = media {
@@ -524,6 +531,7 @@ impl Server {
             InputEvent::PointerMotion { event } => {
                 let pointer = self.seat.get_pointer().expect("registered pointer");
                 let delta = event.delta();
+                self.relative_pointer_motion(delta, event.delta_unaccel(), event.time());
                 let p = pointer.current_location() + delta;
                 self.motion(
                     (

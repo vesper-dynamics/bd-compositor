@@ -226,6 +226,7 @@ impl Scanout {
         let (mut dmabuf, _) = buffer.next_buffer()?;
         let (w, h) = self.mode.size();
         let cursor = match &server.cursor {
+            _ if server.pointer_locked() => smithay::input::pointer::CursorImageStatus::Hidden,
             smithay::input::pointer::CursorImageStatus::Surface(surface) if !surface.alive() => {
                 smithay::input::pointer::CursorImageStatus::default_named()
             }

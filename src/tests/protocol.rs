@@ -201,6 +201,13 @@ fn announces_globals_and_configures_toplevel_and_panel() {
         let mut state = Client::default();
         queue.roundtrip(&mut state).unwrap();
         assert!(!state.globals.contains_key("zwlr_screencopy_manager_v1"));
+        assert!(!state.globals.contains_key("zwp_pointer_constraints_v1"));
+        assert!(
+            !state
+                .globals
+                .contains_key("zwp_relative_pointer_manager_v1")
+        );
+        assert!(state.globals.contains_key("xdg_activation_v1"));
         assert!(!state.globals.contains_key("ext_session_lock_manager_v1"));
         for global in [
             "wl_compositor",

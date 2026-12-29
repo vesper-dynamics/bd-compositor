@@ -14,6 +14,9 @@ pub(crate) enum MediaKey {
     Previous,
     Next,
     Stop,
+    VolumeUp,
+    VolumeDown,
+    VolumeMute,
 }
 #[derive(Default)]
 pub(crate) struct MediaKeys(VecDeque<(Instant, MediaKey)>);
@@ -47,5 +50,22 @@ fn bounded_and_consumed_once() {
     assert!(keys.drain().is_empty());
     keys.push(MediaKey::Previous);
     keys.clear();
+    assert!(keys.drain().is_empty());
+}
+
+#[test]
+fn volume_keys_are_serialized_and_consumed_once() {
+    let mut keys = MediaKeys::default();
+    for key in [
+        MediaKey::VolumeUp,
+        MediaKey::VolumeDown,
+        MediaKey::VolumeMute,
+    ] {
+        keys.push(key);
+    }
+    assert_eq!(
+        serde_json::to_value(keys.drain()).unwrap(),
+        serde_json::json!(["volume_up", "volume_down", "volume_mute"])
+    );
     assert!(keys.drain().is_empty());
 }

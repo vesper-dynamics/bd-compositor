@@ -25,6 +25,10 @@ use std::sync::Arc;
 /// Complete Wayland protocol state for one output.
 pub struct Server {
     pub(crate) dh: DisplayHandle,
+    pub(crate) pointer_extensions: crate::pointer_extensions::PointerExtensions,
+    pub(crate) activation: smithay::wayland::xdg_activation::XdgActivationState,
+    pub(crate) activation_serial: Option<smithay::utils::Serial>,
+    pub(crate) pending_activation: Option<crate::activation::PendingActivation>,
     pub(crate) compositor: CompositorState,
     pub(crate) xdg: XdgShellState,
     pub(crate) layers: WlrLayerShellState,
@@ -125,6 +129,10 @@ impl Server {
         let mut space = Space::default();
         space.map_output(&output, (0, 0));
         let mut state = Self {
+            activation: smithay::wayland::xdg_activation::XdgActivationState::new::<Self>(&dh),
+            pointer_extensions: Default::default(),
+            activation_serial: None,
+            pending_activation: None,
             dh,
             compositor,
             xdg,
@@ -250,6 +258,8 @@ impl Server {
         }
         self.refresh_popup_grab();
         self.refresh_lock_focus();
+        self.refresh_pointer_extensions();
+        self.refresh_activation();
         layer_map_for_output(&self.output).cleanup();
     }
 

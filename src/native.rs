@@ -106,6 +106,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         &session.seat(),
     )?;
     server.native = true;
+    server.enable_pointer_extensions();
     server.enable_dmabuf(&scanout.renderer);
     if config.launch.screencopy {
         server.enable_screencopy();

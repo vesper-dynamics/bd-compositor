@@ -194,7 +194,19 @@ exact red/blue fixture pixels and orientation, and cursor-only differences
 using real separate Wayland clients inside a disposable virtual KWin host.
 No user content is captured. Physical native screenshot validation is pending.
 
-### Media keys
+### Input protocol extensions
+
+Native libinput sessions advertise pointer constraints and relative pointer.
+Locked motion suppresses absolute events; accelerated and raw deltas are
+preserved, confined motion remains inside the focused input surface, and valid
+committed cursor hints can reposition the local cursor on release. The nested
+Winit backend exposes only absolute positions, so does **not** advertise
+either pointer extension or simulate raw deltas by grabbing the host pointer.
+Both backends expose deliberate xdg-activation with recent focused-source
+seat serial authority, single-use expiring tokens, and no workspace/lock
+bypass. See [input extension policy](docs/input-extensions.md).
+
+## Media keys
 
 An explicitly configured shell can opt in with `--media-keys on` to receive
 compositor-local XF86 Play/Pause, Previous, Next and Stop key presses. Only a

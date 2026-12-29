@@ -69,6 +69,7 @@ impl Server {
                     .map_element(window.clone(), entry.floating.loc, false);
                 let placement = entry.placement;
                 self.place(window, placement);
+                self.apply_pending_activation(window);
             }
         } else if !mapped && entry.handle.is_some() {
             if let Some(handle) = entry.handle.take() {
