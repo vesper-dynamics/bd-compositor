@@ -76,7 +76,10 @@ struct Response {
     output_width: i32,
     output_height: i32,
     work_height: i32,
+    work_area: Option<Geometry>,
     mapped_layers: usize,
+    mapped_panels: usize,
+    panel_rects: Vec<Geometry>,
     error: Option<&'static str>,
     media_keys: Vec<crate::media_keys::MediaKey>,
 }
@@ -92,7 +95,10 @@ impl Response {
             output_width: 0,
             output_height: 0,
             work_height: 0,
+            work_area: None,
             mapped_layers: 0,
+            mapped_panels: 0,
+            panel_rects: vec![],
             error: Some(message),
             media_keys: vec![],
         }
@@ -229,17 +235,30 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
     let (output_width, output_height) = server
         .logical_output_geometry()
         .map_or((0, 0), |rect| (rect.size.w, rect.size.h));
-    let work_height = map.non_exclusive_zone().size.h;
-    let mapped_layers = map
-        .layers()
-        .filter(|layer| {
-            smithay::backend::renderer::utils::with_renderer_surface_state(
-                layer.wl_surface(),
-                |state| state.buffer().is_some(),
-            )
-            .unwrap_or(false)
-        })
-        .count();
+    let work_area = map.non_exclusive_zone();
+    let mut mapped_layers = 0;
+    let mut mapped_panels = 0;
+    let mut panel_rects = Vec::new();
+    for layer in map.layers() {
+        if smithay::backend::renderer::utils::with_renderer_surface_state(
+            layer.wl_surface(),
+            |state| state.buffer().is_some(),
+        )
+        .unwrap_or(false)
+        {
+            mapped_layers += 1;
+            // A cooperating shell's layer namespace is a presentation hint,
+            // not a permission or authentication credential.
+            if layer.namespace() == "org.babydragon.panel" {
+                mapped_panels += 1;
+                if panel_rects.len() < 16
+                    && let Some(rect) = map.layer_geometry(layer)
+                {
+                    panel_rects.push(rect.into());
+                }
+            }
+        }
+    }
     Response {
         ok: true,
         workspace: server.workspace,
@@ -249,8 +268,11 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         exclusive_layer_focused: server.exclusive_layer_is_focused(),
         output_width,
         output_height,
-        work_height,
+        work_height: work_area.size.h,
+        work_area: Some(work_area.into()),
         mapped_layers,
+        mapped_panels,
+        panel_rects,
         error: None,
         media_keys,
     }

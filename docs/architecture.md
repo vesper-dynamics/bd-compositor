@@ -15,3 +15,9 @@ Future sessions require a separate explicit backend and output/session policy. K
 `launch.rs`: explicit program configuration, in-session shortcut requests and child reaping. No default command, shell invocation or global environment change. Nested rendering uses host named cursors or a client cursor buffer with its hotspot.
 
 `control.rs`: bounded nonblocking private socket for the explicitly configured shell, versioned typed snapshot/activate/minimize/workspace requests with per-session bearer, no control on the ordinary Wayland connection. Named parent redraw events pace rendering so occluded or throttled host frames cannot starve protocol dispatch; host CloseRequested exits the nested loop.
+
+The version-1 authenticated snapshot includes the logical `work_area` rectangle,
+`mapped_panels` count and bounded `panel_rects` for actual mapped
+`org.babydragon.panel` layers. These are presentation hints, not privileged
+client identity or authentication. Session readiness no longer assumes a
+fixed reservation; non-reserving docks can map without reducing the work area.
