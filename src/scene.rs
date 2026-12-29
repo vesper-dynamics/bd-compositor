@@ -6,15 +6,17 @@ use smithay::{
         element::{
             AsRenderElements, Kind,
             surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+            utils::CropRenderElement,
         },
         gles::{GlesRenderer, GlesTarget},
         sync::SyncPoint,
         utils::draw_render_elements,
     },
-    desktop::{layer_map_for_output, utils::send_frames_surface_tree},
+    desktop::{PopupManager, layer_map_for_output, utils::send_frames_surface_tree},
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     utils::{IsAlive, Logical, Physical, Rectangle, Size, Transform},
     wayland::compositor::with_states,
+    wayland::seat::WaylandFocus,
 };
 use std::time::Duration;
 
@@ -60,26 +62,67 @@ pub(crate) fn render(
         draw_render_elements(&mut frame, scale, &elements, &[damage])?;
         return Ok(frame.finish()?);
     }
-    let mut elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
+    type SurfaceElement = WaylandSurfaceRenderElement<GlesRenderer>;
+    let mut elements: Vec<CropRenderElement<SurfaceElement>> = Vec::new();
+    let crop = |elements: Vec<SurfaceElement>, rect: Rectangle<i32, Physical>| {
+        elements
+            .into_iter()
+            .filter_map(move |element| CropRenderElement::from_element(element, scale, rect))
+    };
     for placed in crate::scene_layout::roots(server) {
         let location = placed.origin.to_physical_precise_round(scale);
         match placed.root {
-            crate::scene_layout::SceneRoot::Window(window) => elements.extend(
-                window.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
-                    renderer,
-                    location,
-                    scale.into(),
-                    1.0,
-                ),
-            ),
-            crate::scene_layout::SceneRoot::Layer(layer) => elements.extend(
-                layer.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
-                    renderer,
-                    location,
-                    scale.into(),
-                    1.0,
-                ),
-            ),
+            crate::scene_layout::SceneRoot::Window(window) => {
+                if let Some(tile) = server.tiled_rect(&window)
+                    && let Some(root) = window.wl_surface()
+                {
+                    // Popups remain normal menus/disclosure layers and may
+                    // extend outside the tile; only the main surface tree
+                    // is clipped, also during configure/commit transitions.
+                    if window.x11_surface().is_none() {
+                        for (popup, offset) in PopupManager::popups_for_surface(&root) {
+                            let offset = (window.geometry().loc + offset - popup.geometry().loc)
+                                .to_physical_precise_round(scale);
+                            elements.extend(crop(
+                                render_elements_from_surface_tree(
+                                    renderer,
+                                    popup.wl_surface(),
+                                    location + offset,
+                                    scale,
+                                    1.,
+                                    Kind::Unspecified,
+                                ),
+                                damage,
+                            ));
+                        }
+                    }
+                    elements.extend(crop(
+                        render_elements_from_surface_tree(
+                            renderer,
+                            &root,
+                            location,
+                            scale,
+                            1.,
+                            Kind::Unspecified,
+                        ),
+                        tile.to_physical_precise_round(scale),
+                    ));
+                } else {
+                    elements.extend(crop(
+                        window.render_elements::<SurfaceElement>(
+                            renderer,
+                            location,
+                            scale.into(),
+                            1.,
+                        ),
+                        damage,
+                    ));
+                }
+            }
+            crate::scene_layout::SceneRoot::Layer(layer) => elements.extend(crop(
+                layer.render_elements::<SurfaceElement>(renderer, location, scale.into(), 1.),
+                damage,
+            )),
         }
     }
     if draw_drag_icon
@@ -91,7 +134,7 @@ pub(crate) fn render(
             (pointer.current_location() + drag.offset.to_f64()).to_physical_precise_round(scale);
         let icon_elements =
             render_elements_from_surface_tree(renderer, icon, location, scale, 1.0, Kind::Cursor);
-        elements.splice(0..0, icon_elements);
+        elements.splice(0..0, crop(icon_elements, damage));
     }
     if let CursorImageStatus::Surface(surface) = cursor
         && let Some(pointer) = server.seat.get_pointer()
@@ -113,7 +156,7 @@ pub(crate) fn render(
             1.0,
             Kind::Cursor,
         );
-        elements.splice(0..0, cursor_elements);
+        elements.splice(0..0, crop(cursor_elements, damage));
     }
     let mut frame = renderer.render(framebuffer, size, transform)?;
     frame.clear(Color32F::new(0.07, 0.06, 0.09, 1.0), &[damage])?;

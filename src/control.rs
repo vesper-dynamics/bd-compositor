@@ -30,6 +30,9 @@ struct Request {
 enum Action {
     Snapshot,
     PollMedia,
+    PollShell,
+    SetTiling { workspace: usize, enabled: bool },
+    MoveWindow { id: String, workspace: usize },
     Activate { id: String },
     Minimize { id: String },
     Workspace { index: usize },
@@ -40,12 +43,37 @@ struct WindowState {
     workspace: usize,
     minimized: bool,
     active: bool,
+    tiled: bool,
+    placement: &'static str,
+    geometry: Option<Geometry>,
+    committed_geometry: Option<Geometry>,
+}
+#[derive(Serialize)]
+struct Geometry {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+impl From<smithay::utils::Rectangle<i32, smithay::utils::Logical>> for Geometry {
+    fn from(r: smithay::utils::Rectangle<i32, smithay::utils::Logical>) -> Self {
+        Self {
+            x: r.loc.x,
+            y: r.loc.y,
+            width: r.size.w,
+            height: r.size.h,
+        }
+    }
 }
 #[derive(Serialize)]
 struct Response {
     ok: bool,
     workspace: usize,
     windows: Vec<WindowState>,
+    tiling: [bool; 4],
+    toggle_overview: bool,
+    exclusive_layer_focused: bool,
+    output_width: i32,
     output_height: i32,
     work_height: i32,
     mapped_layers: usize,
@@ -58,6 +86,10 @@ impl Response {
             ok: false,
             workspace: 0,
             windows: vec![],
+            tiling: [false; 4],
+            toggle_overview: false,
+            exclusive_layer_focused: false,
+            output_width: 0,
             output_height: 0,
             work_height: 0,
             mapped_layers: 0,
@@ -76,23 +108,50 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
     if server.lock.active() {
         return Response::error("Session locked");
     }
-    if !matches!(request.action, Action::Snapshot | Action::PollMedia)
-        && (server
-            .seat
-            .get_keyboard()
-            .is_some_and(|keyboard| keyboard.is_grabbed())
-            || server.drag.is_some())
+    if !matches!(
+        request.action,
+        Action::Snapshot | Action::PollMedia | Action::PollShell
+    ) && (server
+        .seat
+        .get_keyboard()
+        .is_some_and(|keyboard| keyboard.is_grabbed())
+        || server.drag.is_some()
+        || server.data_drag.is_some())
     {
         return Response::error("finish current popup first");
     }
+    use smithay::utils::IsAlive;
     let minimize = matches!(&request.action, Action::Minimize { .. });
-    let media_keys = if matches!(request.action, Action::PollMedia) {
+    let polling = matches!(request.action, Action::PollMedia | Action::PollShell);
+    let toggle_overview = polling && std::mem::take(&mut server.overview_requested);
+    let media_keys = if polling {
         server.media_keys.drain()
     } else {
         vec![]
     };
     match request.action {
-        Action::Snapshot | Action::PollMedia => {}
+        Action::Snapshot | Action::PollMedia | Action::PollShell => {}
+        Action::SetTiling { workspace, enabled } if workspace < 4 => {
+            server.set_tiling(workspace, enabled)
+        }
+        Action::SetTiling { .. } => return Response::error("unknown workspace"),
+        Action::MoveWindow { id, workspace } => {
+            if workspace >= 4 {
+                return Response::error("unknown workspace");
+            }
+            let Some(window) = server
+                .windows
+                .iter()
+                .find(|entry| {
+                    entry.window.alive()
+                        && entry.handle.as_ref().is_some_and(|h| h.identifier() == id)
+                })
+                .map(|entry| entry.window.clone())
+            else {
+                return Response::error("unknown window");
+            };
+            server.move_window_to_workspace(&window, workspace);
+        }
         Action::Workspace { index } if index < 4 => server.switch_workspace(index),
         Action::Workspace { .. } => return Response::error("unknown workspace"),
         Action::Activate { id } | Action::Minimize { id } => {
@@ -127,10 +186,38 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         .iter()
         .filter_map(|entry| {
             let handle = entry.handle.as_ref()?;
+            let tiled = entry.tile.is_some()
+                && server.workspace_layout[entry.workspace].enabled()
+                && !entry.minimized
+                && entry.placement != crate::window_state::Placement::Fullscreen;
+            let rect = if tiled {
+                entry.tile
+            } else {
+                server
+                    .space
+                    .element_geometry(&entry.window)
+                    .or(Some(entry.floating))
+            };
             Some(WindowState {
                 id: handle.identifier(),
                 workspace: entry.workspace,
                 minimized: entry.minimized,
+                tiled,
+                placement: match entry.placement {
+                    crate::window_state::Placement::Floating => "floating",
+                    crate::window_state::Placement::Maximized => "maximized",
+                    crate::window_state::Placement::Fullscreen => "fullscreen",
+                    crate::window_state::Placement::Left => "left",
+                    crate::window_state::Placement::Right => "right",
+                },
+                committed_geometry: server
+                    .space
+                    .element_geometry(&entry.window)
+                    .filter(|r| r.size.w > 0 && r.size.h > 0)
+                    .map(Into::into),
+                geometry: rect
+                    .filter(|r| r.size.w > 0 && r.size.h > 0)
+                    .map(Into::into),
                 active: focused.as_ref() == Some(&entry.window)
                     && !entry.minimized
                     && entry.workspace == server.workspace,
@@ -139,9 +226,9 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         .take(MAX_WINDOWS)
         .collect();
     let map = smithay::desktop::layer_map_for_output(&server.output);
-    let output_height = server
+    let (output_width, output_height) = server
         .logical_output_geometry()
-        .map_or(0, |rect| rect.size.h);
+        .map_or((0, 0), |rect| (rect.size.w, rect.size.h));
     let work_height = map.non_exclusive_zone().size.h;
     let mapped_layers = map
         .layers()
@@ -157,6 +244,10 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         ok: true,
         workspace: server.workspace,
         windows,
+        tiling: server.workspace_layout.map(|p| p.enabled()),
+        toggle_overview,
+        exclusive_layer_focused: server.exclusive_layer_is_focused(),
+        output_width,
         output_height,
         work_height,
         mapped_layers,
@@ -378,5 +469,81 @@ fn media_delivered_only_to_authorized_poll_once() {
         )
         .media_keys
         .is_empty()
+    );
+}
+
+#[test]
+fn workspace_tiling_and_overview_poll_are_authorized_and_one_shot() {
+    let (_, mut server) = Server::new(800, 600).unwrap();
+    let action = |token: &str, action: serde_json::Value| {
+        serde_json::to_vec(&serde_json::json!({"version":1,"token":token,"action":action})).unwrap()
+    };
+    let mut call = |token: &str, action_json: serde_json::Value| {
+        request(&mut server, "fixture", &action(token, action_json))
+    };
+    let before = call("fixture", serde_json::json!({"kind":"snapshot"}));
+    assert_eq!(before.tiling, [false; 4]);
+    assert_eq!((before.output_width, before.output_height), (800, 600));
+    assert!(
+        !call(
+            "wrong",
+            serde_json::json!({"kind":"set_tiling","workspace":1,"enabled":true})
+        )
+        .ok
+    );
+    assert_eq!(
+        call(
+            "fixture",
+            serde_json::json!({"kind":"set_tiling","workspace":1,"enabled":true})
+        )
+        .tiling,
+        [false, true, false, false]
+    );
+    assert!(
+        !call(
+            "fixture",
+            serde_json::json!({"kind":"set_tiling","workspace":4,"enabled":true})
+        )
+        .ok
+    );
+    assert!(
+        !call(
+            "fixture",
+            serde_json::json!({"kind":"move_window","workspace":1,"id":"stale"})
+        )
+        .ok
+    );
+    server.overview_requested = true;
+    assert!(
+        !request(
+            &mut server,
+            "fixture",
+            &action("fixture", serde_json::json!({"kind":"snapshot"}))
+        )
+        .toggle_overview
+    );
+    assert!(
+        !request(
+            &mut server,
+            "fixture",
+            &action("wrong", serde_json::json!({"kind":"poll_shell"}))
+        )
+        .ok
+    );
+    assert!(
+        request(
+            &mut server,
+            "fixture",
+            &action("fixture", serde_json::json!({"kind":"poll_shell"}))
+        )
+        .toggle_overview
+    );
+    assert!(
+        !request(
+            &mut server,
+            "fixture",
+            &action("fixture", serde_json::json!({"kind":"poll_media"}))
+        )
+        .toggle_overview
     );
 }

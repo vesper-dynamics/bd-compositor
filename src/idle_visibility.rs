@@ -110,6 +110,9 @@ impl<'a> Visibility<'a> {
         self.uncovered = next;
     }
     fn tree(&mut self, surface: &WlSurface, origin: Position) {
+        self.tree_clipped(surface, origin, None);
+    }
+    fn tree_clipped(&mut self, surface: &WlSurface, origin: Position, clip: Option<Rect>) {
         if self.done() || !surface.alive() {
             return;
         }
@@ -149,7 +152,12 @@ impl<'a> Visibility<'a> {
                     return;
                 };
                 let position = add(*origin, view.offset);
-                let Some(rect) = Rect::new(position, view.dst.w, view.dst.h) else {
+                let Some(rect) =
+                    Rect::new(position, view.dst.w, view.dst.h).and_then(|rect| match clip {
+                        Some(clip) => rect.intersection(clip),
+                        None => Some(rect),
+                    })
+                else {
                     return;
                 };
                 if this.targets.contains(&node)
@@ -174,7 +182,7 @@ impl<'a> Visibility<'a> {
             |_, _, _| !this.borrow().done(),
         );
     }
-    fn window(&mut self, window: &Window, origin: Position) {
+    fn window(&mut self, window: &Window, origin: Position, clip: Option<Rect>) {
         let Some(root) = window.wl_surface() else {
             return;
         };
@@ -191,7 +199,7 @@ impl<'a> Visibility<'a> {
                 );
             }
         }
-        self.tree(&root, origin);
+        self.tree_clipped(&root, origin, clip);
     }
     fn layer(&mut self, layer: &LayerSurface, origin: Position) {
         let root = layer.wl_surface();
@@ -238,7 +246,13 @@ pub(crate) fn any_visible(server: &Server, targets: Vec<&WlSurface>) -> bool {
         }
         let origin = add((0, 0), placed.origin);
         match placed.root {
-            crate::scene_layout::SceneRoot::Window(window) => visible.window(&window, origin),
+            crate::scene_layout::SceneRoot::Window(window) => visible.window(
+                &window,
+                origin,
+                server
+                    .tiled_rect(&window)
+                    .and_then(|rect| rectangle(add((0, 0), rect.loc), rect)),
+            ),
             crate::scene_layout::SceneRoot::Layer(layer) => visible.layer(&layer, origin),
         }
     }

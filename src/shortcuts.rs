@@ -24,9 +24,11 @@ const KEYS: [&str; 33] = [
     "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
     "T", "U", "V", "W", "X", "Y", "Z", "Space", "Enter", "Tab", "Left", "Right", "Up", "Down",
 ];
-const RESERVED: [&str; 5] = [
+const RESERVED: [&str; 7] = [
     "Super+1..4",
     "Super+Shift+1..4",
+    "Super+Shift+W",
+    "Super+Shift+T",
     "Media keys",
     "Ctrl+Alt+Esc",
     "Ctrl+Alt+F1..F12",

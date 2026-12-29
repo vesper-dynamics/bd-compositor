@@ -114,6 +114,7 @@ impl Server {
         self.fail_pending_capture();
         self.pending_launch = None;
         self.media_keys.clear();
+        self.overview_requested = false;
         self.input_authority = None;
         self.clear_activation();
         self.cancel_data_drag(0);

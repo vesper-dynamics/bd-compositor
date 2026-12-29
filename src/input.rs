@@ -53,6 +53,8 @@ enum Shortcut {
     Media(crate::media_keys::MediaKey),
     Fullscreen,
     Cycle,
+    ToggleTiling,
+    Overview,
     SnapLeft,
     SnapRight,
     Maximize,
@@ -147,7 +149,9 @@ impl Server {
             return None;
         }
         let window = self.window_for(&root)?;
-        if self.placement(&window) != Some(Placement::Floating) {
+        if self.placement(&window) != Some(Placement::Floating)
+            || self.tiled_rect(&window).is_some()
+        {
             return None;
         }
         let rect = self.space.element_geometry(&window)?;
@@ -171,7 +175,9 @@ impl Server {
             return None;
         }
         let window = self.window_for(&root)?;
-        if self.placement(&window) != Some(Placement::Floating) {
+        if self.placement(&window) != Some(Placement::Floating)
+            || self.tiled_rect(&window).is_some()
+        {
             return None;
         }
         let rect = self.space.element_geometry(&window)?;
@@ -211,16 +217,32 @@ impl Server {
         if let Some(hit) = self.layer_hit(location, &[Layer::Overlay, Layer::Top]) {
             return Some(hit);
         }
-        if let Some((window, origin)) = self.space.element_under(location)
-            && let Some((surface, offset)) =
-                window.surface_under(location - origin.to_f64(), WindowSurfaceType::ALL)
-        {
-            return Some(Hit {
-                surface,
-                origin: (origin + offset).to_f64(),
-                keyboard: window.toplevel().map(|top| top.wl_surface().clone()),
-                window: Some(window.clone()),
-            });
+        for window in self.space.elements().rev() {
+            let Some(origin) = self
+                .space
+                .element_location(window)
+                .map(|location| location - window.geometry().loc)
+            else {
+                continue;
+            };
+            let surface_type = if self
+                .tiled_rect(window)
+                .is_some_and(|rect| !rect.to_f64().contains(location))
+            {
+                WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE
+            } else {
+                WindowSurfaceType::ALL
+            };
+            if let Some((surface, offset)) =
+                window.surface_under(location - origin.to_f64(), surface_type)
+            {
+                return Some(Hit {
+                    surface,
+                    origin: (origin + offset).to_f64(),
+                    keyboard: window.toplevel().map(|top| top.wl_surface().clone()),
+                    window: Some(window.clone()),
+                });
+            }
         }
         self.layer_hit(location, &[Layer::Bottom, Layer::Background])
     }
@@ -231,6 +253,13 @@ impl Server {
         let pointer = self.seat.get_pointer().expect("registered nested pointer");
         if let Some(drag) = &self.drag {
             if pointer.is_grabbed() && drag.window().alive() {
+                if let Some(entry) = self
+                    .windows
+                    .iter_mut()
+                    .find(|entry| &entry.window == drag.window())
+                {
+                    entry.restoring_floating = false;
+                }
                 match drag {
                     Drag::Move {
                         window,
@@ -321,7 +350,10 @@ impl Server {
         {
             if let Some(window) = hit.window {
                 self.focus_window(&window);
-            } else if let Some(focus) = hit.keyboard {
+            } else if let Some(focus) = hit.keyboard
+                && (!self.exclusive_focus_active()
+                    || self.exclusive_layer_focus.as_ref() == Some(&focus))
+            {
                 self.seat
                     .get_keyboard()
                     .expect("registered nested keyboard")
@@ -452,6 +484,23 @@ impl Server {
                             && workspace_key.is_some()
                         {
                             workspace_key.map(|index| Shortcut::Workspace(index, modifiers.shift))
+                        } else if modifiers.logo
+                            && modifiers.shift
+                            && !modifiers.alt
+                            && !modifiers.ctrl
+                            && !server.seat.get_pointer().is_some_and(|p| p.is_grabbed())
+                            && !modifiers.iso_level3_shift
+                            && !modifiers.iso_level5_shift
+                        {
+                            match handle.modified_sym().raw() {
+                                keysyms::KEY_T | keysyms::KEY_t => Some(Shortcut::ToggleTiling),
+                                keysyms::KEY_W | keysyms::KEY_w
+                                    if server.launch_config.has_shell() =>
+                                {
+                                    Some(Shortcut::Overview)
+                                }
+                                _ => None,
+                            }
                         } else {
                             configured_shortcut(
                                 &server.launch_config,
@@ -499,6 +548,13 @@ impl Server {
                         } else {
                             self.switch_workspace(index);
                         }
+                    } else if matches!(action, Shortcut::ToggleTiling) {
+                        self.set_tiling(
+                            self.workspace,
+                            !self.workspace_layout[self.workspace].enabled(),
+                        );
+                    } else if matches!(action, Shortcut::Overview) {
+                        self.overview_requested = !self.overview_requested;
                     } else if matches!(action, Shortcut::Cycle) {
                         self.cycle_windows();
                     } else if let Some(window) = self.focused_window() {
@@ -521,7 +577,9 @@ impl Server {
                             Shortcut::SnapRight => self.place(&window, Placement::Right),
                             Shortcut::Maximize => self.place(&window, Placement::Maximized),
                             Shortcut::Minimize => self.minimize(&window),
-                            Shortcut::Cycle
+                            Shortcut::ToggleTiling
+                            | Shortcut::Overview
+                            | Shortcut::Cycle
                             | Shortcut::Workspace(_, _)
                             | Shortcut::Launch(_)
                             | Shortcut::CancelDataDrag

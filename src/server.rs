@@ -60,6 +60,9 @@ pub struct Server {
     pub(crate) lock_buttons: std::collections::BTreeSet<u32>,
     pub(crate) pending_launch: Option<crate::launch::LaunchKind>,
     pub(crate) workspace: usize,
+    pub(crate) workspace_layout: [crate::tiling::LayoutPolicy; 4],
+    pub(crate) overview_requested: bool,
+    pub(crate) exclusive_layer_focus: Option<WlSurface>,
     pub(crate) workspace_focus: [Option<Window>; 4],
     #[cfg(feature = "drm")]
     pub(crate) native: bool,
@@ -170,6 +173,9 @@ impl Server {
             pending_launch: None,
             lock_buttons: Default::default(),
             workspace: 0,
+            workspace_layout: Default::default(),
+            overview_requested: false,
+            exclusive_layer_focus: None,
             workspace_focus: Default::default(),
             #[cfg(feature = "drm")]
             native: false,
@@ -293,6 +299,7 @@ impl Server {
             }
         }
         self.refresh_popup_grab();
+        self.refresh_layer_focus();
         self.refresh_lock_focus();
         self.refresh_pointer_extensions();
         self.refresh_activation();

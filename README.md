@@ -257,3 +257,12 @@ mixed-scale, rotated multi-output placements without applying them.
 opening devices. The native single-output session can explicitly select
 `--output-id ID`. See [topology and controller inventory](docs/output-topology.md)
 for the development contract and remaining runtime work.
+
+### Optional workspace grid tiling
+
+All four workspaces start floating. **Super+Shift+T** toggles the current
+workspace's grid; **Super+Shift+W** requests the explicitly configured
+shell's workspace overview. Clients receive real configure sizes, tiles
+use the reserved work area, and turning tiling off restores remembered
+floating/manual placement. See [tiling policy and shell contract](docs/tiling.md)
+for constraints, overflow behavior, private control and verification.

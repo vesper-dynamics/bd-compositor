@@ -308,6 +308,7 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 control = None;
                 runtime.server.launch_config.media_keys = false;
                 runtime.server.media_keys.clear();
+                runtime.server.overview_requested = false;
             }
             if let Some(control) = control.as_mut() {
                 control.pump(&mut runtime.server);

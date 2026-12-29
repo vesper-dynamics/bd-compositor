@@ -11,6 +11,7 @@ mod idle_visibility;
 mod input;
 pub mod input_profile;
 pub mod launch;
+mod layer_focus;
 mod media_keys;
 #[cfg(feature = "drm")]
 pub mod native;
@@ -27,6 +28,7 @@ mod selection;
 pub mod server;
 mod session_lock;
 pub mod shortcuts;
+mod tiling;
 mod toplevels;
 mod window_state;
 mod workspaces;

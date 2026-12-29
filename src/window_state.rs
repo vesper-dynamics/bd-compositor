@@ -20,6 +20,8 @@ pub(crate) struct ManagedWindow {
     pub placement: Placement,
     pub floating: Rectangle<i32, Logical>,
     pub before_fullscreen: Placement,
+    pub tile: Option<Rectangle<i32, Logical>>,
+    pub restoring_floating: bool,
     pub minimized: bool,
     pub workspace: usize,
     pub handle: Option<smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle>,
@@ -32,6 +34,8 @@ impl Server {
             placement: Placement::Floating,
             floating: Rectangle::new(origin, (0, 0).into()),
             before_fullscreen: Placement::Floating,
+            tile: None,
+            restoring_floating: false,
             minimized: false,
             workspace: self.workspace,
             handle: None,
@@ -50,16 +54,16 @@ impl Server {
                 .iter_mut()
                 .find(|entry| &entry.window == window)
             && entry.placement == Placement::Floating
+            && entry.tile.is_none()
+            && (!entry.restoring_floating || rect.size == entry.floating.size)
         {
             entry.floating = rect;
+            entry.restoring_floating = false;
         }
     }
     pub(crate) fn place(&mut self, window: &Window, next: Placement) {
         self.cancel_data_drag(0);
         self.remember_floating(window);
-        let stacking: Vec<_> = self.space.elements().cloned().collect();
-        let work = layer_map_for_output(&self.output).non_exclusive_zone();
-        let output = self.logical_output_geometry().unwrap_or(work);
         let Some(entry) = self
             .windows
             .iter_mut()
@@ -71,6 +75,33 @@ impl Server {
             entry.before_fullscreen = entry.placement;
         }
         entry.placement = next;
+        if entry.workspace == self.workspace
+            && self.workspace_layout[self.workspace].enabled()
+            && entry.handle.is_some()
+            && !entry.minimized
+        {
+            // Grid owns geometry for all mapped non-fullscreen windows.
+            if next == Placement::Fullscreen {
+                self.apply_manual_placement(window);
+            }
+            self.reflow_tiling();
+            if self.tiled_rect(window).is_none() && next != Placement::Fullscreen {
+                self.apply_manual_placement(window);
+            }
+        } else {
+            if entry.tile.take().is_some() {
+                entry.restoring_floating = true;
+            }
+            self.apply_manual_placement(window);
+        }
+    }
+    pub(crate) fn apply_manual_placement(&mut self, window: &Window) {
+        let work = layer_map_for_output(&self.output).non_exclusive_zone();
+        let output = self.logical_output_geometry().unwrap_or(work);
+        let Some(entry) = self.windows.iter().find(|entry| &entry.window == window) else {
+            return;
+        };
+        let next = entry.placement;
         let rect = match next {
             Placement::Floating => entry.floating,
             Placement::Fullscreen => output,
@@ -87,6 +118,19 @@ impl Server {
                 }
             }
         };
+        self.apply_window_rect(window, next, rect, false);
+    }
+    pub(crate) fn apply_window_rect(
+        &mut self,
+        window: &Window,
+        next: Placement,
+        rect: Rectangle<i32, Logical>,
+        tiled: bool,
+    ) {
+        let stacking: Vec<_> = self.space.elements().cloned().collect();
+        let Some(entry) = self.windows.iter().find(|entry| &entry.window == window) else {
+            return;
+        };
         if entry.handle.is_some() && !entry.minimized && entry.workspace == self.workspace {
             self.space.map_element(window.clone(), rect.loc, false);
             for previous in stacking {
@@ -96,8 +140,8 @@ impl Server {
         if let Some(x11) = window.x11_surface()
             && !x11.is_override_redirect()
         {
-            let _ = x11.set_maximized(next == Placement::Maximized);
-            let _ = x11.set_fullscreen(next == Placement::Fullscreen);
+            let _ = x11.set_maximized(!tiled && next == Placement::Maximized);
+            let _ = x11.set_fullscreen(!tiled && next == Placement::Fullscreen);
             if rect.size.w > 0 && rect.size.h > 0 {
                 let _ = x11.configure(rect);
             }
@@ -116,24 +160,35 @@ impl Server {
                     state.states.unset(flag);
                 }
                 state.fullscreen_output = None;
-                match next {
-                    Placement::Fullscreen => {
-                        state.states.set(State::Fullscreen);
+                if tiled {
+                    for flag in [
+                        State::TiledLeft,
+                        State::TiledRight,
+                        State::TiledTop,
+                        State::TiledBottom,
+                    ] {
+                        state.states.set(flag);
                     }
-                    Placement::Maximized => {
-                        state.states.set(State::Maximized);
-                    }
-                    Placement::Left => {
-                        for flag in [State::TiledLeft, State::TiledTop, State::TiledBottom] {
-                            state.states.set(flag);
+                } else {
+                    match next {
+                        Placement::Fullscreen => {
+                            state.states.set(State::Fullscreen);
                         }
-                    }
-                    Placement::Right => {
-                        for flag in [State::TiledRight, State::TiledTop, State::TiledBottom] {
-                            state.states.set(flag);
+                        Placement::Maximized => {
+                            state.states.set(State::Maximized);
                         }
+                        Placement::Left => {
+                            for flag in [State::TiledLeft, State::TiledTop, State::TiledBottom] {
+                                state.states.set(flag);
+                            }
+                        }
+                        Placement::Right => {
+                            for flag in [State::TiledRight, State::TiledTop, State::TiledBottom] {
+                                state.states.set(flag);
+                            }
+                        }
+                        Placement::Floating => {}
                     }
-                    Placement::Floating => {}
                 }
                 state.size = (rect.size.w > 0 && rect.size.h > 0).then_some(rect.size);
             });
@@ -152,22 +207,27 @@ impl Server {
         }
     }
     pub(crate) fn reflow_windows(&mut self) {
-        let order: Vec<_> = self.space.elements().cloned().collect();
-        let layouts: Vec<_> = self
-            .windows
-            .iter()
-            .filter(|entry| {
-                entry.workspace == self.workspace
-                    && !entry.minimized
-                    && entry.placement != Placement::Floating
-            })
-            .map(|entry| (entry.window.clone(), entry.placement))
-            .collect();
-        for (window, placement) in layouts {
-            self.place(&window, placement);
-        }
-        for window in order {
-            self.space.raise_element(&window, false);
+        if self.workspace_layout[self.workspace].enabled()
+            || self
+                .windows
+                .iter()
+                .any(|entry| entry.workspace == self.workspace && entry.tile.is_some())
+        {
+            self.reflow_tiling();
+        } else {
+            let layouts: Vec<_> = self
+                .windows
+                .iter()
+                .filter(|entry| {
+                    entry.workspace == self.workspace
+                        && !entry.minimized
+                        && entry.placement != Placement::Floating
+                })
+                .map(|entry| entry.window.clone())
+                .collect();
+            for window in layouts {
+                self.apply_manual_placement(&window);
+            }
         }
     }
     pub(crate) fn fullscreen_window(&self) -> Option<Window> {
@@ -221,7 +281,9 @@ impl Server {
         self.workspace_focus[self.workspace] = Some(window.clone());
         self.space.raise_element(window, true);
         self.raise_xwindow(window);
-        if let Some(keyboard) = self.seat.get_keyboard() {
+        if !self.exclusive_focus_active()
+            && let Some(keyboard) = self.seat.get_keyboard()
+        {
             keyboard.set_focus(
                 self,
                 crate::focus::KeyboardFocus::from_window(window),
@@ -243,13 +305,16 @@ impl Server {
             }
             self.space.unmap_elem(window);
         }
+        self.reflow_windows();
         if self.focused_window().as_ref() == Some(window)
             || self.workspace_focus[self.workspace].as_ref() == Some(window)
         {
             self.workspace_focus[self.workspace] = None;
             if let Some(next) = self.topmost_window() {
                 self.focus_window(&next);
-            } else if let Some(keyboard) = self.seat.get_keyboard() {
+            } else if !self.exclusive_focus_active()
+                && let Some(keyboard) = self.seat.get_keyboard()
+            {
                 keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
             }
         }

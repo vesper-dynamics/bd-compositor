@@ -11,7 +11,7 @@ if [[ "${1:-}" != "--isolated" ]]; then
   target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
   # Mount/network isolation is mandatory, not a fallback to desktop sockets.
   # Root in this namespace maps to the caller, never host root.
-  exec unshare --user --map-root-user --mount --net --propagation private bash -c '
+  exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
     set -euo pipefail
     mount -t tmpfs -o mode=1777,size=128M tmpfs /tmp
     mkdir -m1777 /tmp/.X11-unix
@@ -20,6 +20,7 @@ if [[ "${1:-}" != "--isolated" ]]; then
   ' bash "$PWD/scripts/xwayland-smoke" "$target"
 fi
 # Guard against someone manually invoking the internal stage outside the namespace.
+test "$$" = 1
 test "$(id -u)" = 0
 test "$(stat -f -c %T /tmp)" = tmpfs
 test ! -e /tmp/.X0-lock
@@ -100,6 +101,21 @@ try:
             if focus == 'BD-X11-Smoke': break
             time.sleep(.05)
         else: raise AssertionError(f'X11 keyboard focus not assigned: {focus}')
+        original=req('snapshot')['windows'][0]['geometry']
+        assert req('set_tiling',workspace=0,enabled=True)['windows'][0]['tiled']
+        for _ in range(40):
+            tiled=req('snapshot')['windows'][0]
+            xwin=subprocess.check_output(['xdotool','getwindowfocus'],text=True).strip()
+            geometry=dict(line.split('=',1) for line in subprocess.check_output(['xdotool','getwindowgeometry','--shell',xwin],text=True).splitlines() if '=' in line)
+            if tiled['geometry']==tiled['committed_geometry'] and int(geometry['WIDTH'])==tiled['geometry']['width'] and int(geometry['HEIGHT'])==tiled['geometry']['height']: break
+            time.sleep(.05)
+        else:raise AssertionError(f'X11 tile did not commit: {tiled}, {geometry}')
+        assert req('set_tiling',workspace=0,enabled=False)['ok']
+        for _ in range(40):
+            if req('snapshot')['windows'][0]['committed_geometry']==original:break
+            time.sleep(.05)
+        else:raise AssertionError(f'X11 floating geometry not restored: {original}')
+        print('PASS XWayland actual configure and committed tile geometry, floating restore')
         assert req('minimize',id=ident)['windows'][0]['minimized']
         assert req('activate',id=ident)['windows'][0]['active']
         assert req('workspace',index=1)['workspace']==1

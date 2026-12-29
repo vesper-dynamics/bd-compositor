@@ -55,6 +55,13 @@ impl Server {
         else {
             return;
         };
+        if entry.restoring_floating
+            && entry.tile.is_none()
+            && entry.placement == crate::window_state::Placement::Floating
+            && window.geometry().size == entry.floating.size
+        {
+            entry.restoring_floating = false;
+        }
         if mapped && entry.handle.is_none() {
             let (title, app_id) = if let Some(top) = window.toplevel() {
                 metadata(top)
@@ -77,6 +84,7 @@ impl Server {
             }
             self.remember_floating(window);
             self.space.unmap_elem(window);
+            self.reflow_windows();
             self.clear_focus_if_hidden(window);
         }
     }
@@ -134,6 +142,7 @@ impl Server {
         }
         self.space.unmap_elem(window);
         self.windows.remove(index);
+        self.reflow_windows();
         self.clear_focus_if_hidden(window);
         self.toplevels.cleanup_closed_handles();
     }
@@ -170,7 +179,9 @@ impl Server {
         {
             if let Some(next) = self.topmost_window() {
                 self.focus_window(&next);
-            } else if let Some(keyboard) = keyboard {
+            } else if !self.exclusive_focus_active()
+                && let Some(keyboard) = keyboard
+            {
                 keyboard.set_focus(self, None, smithay::utils::SERIAL_COUNTER.next_serial());
             }
         }

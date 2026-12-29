@@ -118,10 +118,10 @@ impl XwmHandler for Server {
             return;
         }
         let old = surface.geometry();
-        if self
-            .xwindow(&surface)
-            .is_some_and(|window| self.placement(&window) != Some(Placement::Floating))
-        {
+        if self.xwindow(&surface).is_some_and(|window| {
+            self.placement(&window) != Some(Placement::Floating)
+                || self.tiled_rect(&window).is_some()
+        }) {
             let _ = surface.configure(None);
             return;
         }
@@ -155,9 +155,13 @@ impl XwmHandler for Server {
     ) {
         if let Some(window) = self.xwindow(&surface)
             && self.placement(&window) == Some(Placement::Floating)
+            && self.tiled_rect(&window).is_none()
         {
-            if let Some(entry) = self.windows.iter_mut().find(|w| w.window == window) {
+            if let Some(entry) = self.windows.iter_mut().find(|w| w.window == window)
+                && (!entry.restoring_floating || geometry.size == entry.floating.size)
+            {
                 entry.floating = geometry;
+                entry.restoring_floating = false;
             }
             if self
                 .space

@@ -99,6 +99,7 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
                     WinitEvent::Input(event) => server.input(event, (size.w, size.h).into()),
                     WinitEvent::Focus(false) => {
                         server.media_keys.clear();
+                        server.overview_requested = false;
                         server.cancel_data_drag(start.elapsed().as_millis() as u32);
                     }
                     WinitEvent::Redraw => redraw = true,
@@ -126,6 +127,7 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
                 control = None;
                 server.launch_config.media_keys = false;
                 server.media_keys.clear();
+                server.overview_requested = false;
             }
             if let Some(control) = control.as_mut() {
                 control.pump(&mut server);
