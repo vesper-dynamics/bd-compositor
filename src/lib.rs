@@ -8,6 +8,7 @@ mod fractional_scale;
 mod idle;
 mod idle_visibility;
 mod input;
+pub mod input_profile;
 pub mod launch;
 mod media_keys;
 #[cfg(feature = "drm")]

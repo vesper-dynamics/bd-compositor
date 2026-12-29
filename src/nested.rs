@@ -32,6 +32,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Run the nested backend with explicitly configured shortcut programs.
 pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(profile) = &config.input_profile {
+        profile.validate_nested()?;
+    }
     let interrupted = Arc::new(AtomicBool::new(false));
     for signal in [
         signal_hook::consts::SIGINT,
@@ -47,6 +50,9 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
     )?;
     let initial = backend.window_size();
     let (mut display, mut server) = Server::new(initial.w, initial.h)?;
+    if let Some(profile) = &config.input_profile {
+        profile.apply_keyboard(&mut server)?;
+    }
     server.set_nested_scale(config.nested_scale.unwrap_or_default());
     server.enable_dmabuf(backend.renderer());
     if config.screencopy {

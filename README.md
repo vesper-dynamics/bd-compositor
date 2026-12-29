@@ -237,3 +237,13 @@ clients receive the actual scale, not a nominal hint. Screenshots return
 physical pixels even when capture regions are specified in logical pixels.
 Native DRM scaling and scaled XWayland are explicitly unavailable, and
 tearing remains unsupported. See [the verified scale contract](docs/nested-scale.md).
+
+### Session-local input profiles
+
+Specify `--input-profile PATH` to select a checked XKB layout/group/variant
+configuration and keyboard repeat policy. An optional native-only libinput
+mouse acceleration profile/speed is applied to supported device additions
+inside the active session, never to the host desktop. Use
+`--describe-input-profile` for a JSON template and
+`--validate-input-profile PATH` for headless validation.
+See [input profiles and current multi-output limitations](docs/input-profiles.md).

@@ -1,5 +1,6 @@
 //! Explicit single-output DRM/KMS backend, restricted to a separate active VT.
 mod guard;
+mod input_config;
 mod modes;
 mod scanout;
 mod session;
@@ -106,6 +107,9 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         scanout.size_mm,
         &session.seat(),
     )?;
+    if let Some(profile) = &config.launch.input_profile {
+        profile.apply_keyboard(&mut server)?;
+    }
     server.native = true;
     server.enable_pointer_extensions();
     server.enable_dmabuf(&scanout.renderer);
@@ -155,6 +159,18 @@ pub fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         handle.insert_source(LibinputInputBackend::new(input), move |event, _, state| {
             use smithay::backend::input::{ButtonState, InputEvent, PointerButtonEvent};
             if !state.active || !state.session.is_active() {
+                return;
+            }
+            if let InputEvent::DeviceAdded { mut device } = event {
+                if let Some(settings) = state
+                    .server
+                    .launch_config
+                    .input_profile
+                    .as_ref()
+                    .and_then(|p| p.mouse)
+                {
+                    input_config::apply_mouse(&mut device, settings);
+                }
                 return;
             }
             if let InputEvent::PointerButton { event } = &event {

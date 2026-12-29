@@ -15,7 +15,7 @@ pub struct Program {
 }
 
 /// Optional shortcuts. Unconfigured actions never intercept a keystroke.
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Default, Debug, PartialEq)]
 pub struct LaunchConfig {
     launcher: Option<Program>,
     terminal: Option<Program>,
@@ -24,6 +24,7 @@ pub struct LaunchConfig {
     pub(crate) media_keys: bool,
     pub(crate) xwayland: bool,
     pub(crate) nested_scale: Option<crate::nested_scale::NestedScale>,
+    pub(crate) input_profile: Option<crate::input_profile::InputProfile>,
     pub(crate) shortcuts: crate::shortcuts::Shortcuts,
 }
 impl LaunchConfig {
@@ -40,6 +41,11 @@ impl LaunchConfig {
             match pair[0].as_str() {
                 "--scale" if config.nested_scale.is_none() => {
                     config.nested_scale = Some(crate::nested_scale::NestedScale::parse(&value)?);
+                }
+                "--input-profile" if config.input_profile.is_none() => {
+                    config.input_profile = Some(crate::input_profile::InputProfile::read(
+                        std::path::Path::new(&value),
+                    )?);
                 }
                 "--shortcuts" if !shortcuts_set => {
                     config.shortcuts =
