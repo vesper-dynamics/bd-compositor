@@ -228,10 +228,13 @@ impl Children {
             .env("GDK_BACKEND", "wayland");
         x_environment(&mut command, server.x11.display.as_deref());
         match command.spawn() {
-            Ok(child) => match kind {
-                LaunchKind::Launcher => self.launcher = Some(child),
-                LaunchKind::Terminal => self.terminals.push(child),
-            },
+            Ok(child) => {
+                server.grant_launch_focus(child.id(), server.workspace);
+                match kind {
+                    LaunchKind::Launcher => self.launcher = Some(child),
+                    LaunchKind::Terminal => self.terminals.push(child),
+                }
+            }
             Err(error) => eprintln!("Nested shortcut launch failed: {error}"),
         }
     }

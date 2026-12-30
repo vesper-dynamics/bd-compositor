@@ -15,7 +15,7 @@ use smithay::{
         },
     },
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 const TTL: Duration = Duration::from_secs(5);
 const MAX_TOKENS: usize = 64;
 
@@ -28,7 +28,77 @@ pub(crate) struct PendingActivation {
     data: XdgActivationTokenData,
     permit: Permit,
 }
+/// One deliberate local process launch, scoped to its actual peer credentials
+/// and the current workspace. No ordinary Wayland client can create this grant.
+pub(crate) struct LaunchFocus {
+    pid: u32,
+    workspace: usize,
+    at: Instant,
+}
 impl Server {
+    fn launch_focus_allowed(&self) -> bool {
+        !self.lock.active()
+            && self.popup_grab.is_none()
+            && self.data_drag.is_none()
+            && self.drag.is_none()
+    }
+    fn window_pid(&self, window: &Window) -> Option<u32> {
+        window
+            .toplevel()?
+            .wl_surface()
+            .client()
+            .and_then(|client| client.get_credentials(&self.dh).ok())
+            .and_then(|credentials| u32::try_from(credentials.pid).ok())
+    }
+    pub(crate) fn grant_launch_focus(&mut self, pid: u32, workspace: usize) -> bool {
+        if pid == 0 || workspace != self.workspace || !self.launch_focus_allowed() {
+            return false;
+        }
+        self.launch_focus = Some(LaunchFocus {
+            pid,
+            workspace,
+            at: Instant::now(),
+        });
+        if let Some(window) = self
+            .windows
+            .iter()
+            .find(|e| {
+                e.workspace == workspace
+                    && e.handle.is_some()
+                    && !e.minimized
+                    && self.window_pid(&e.window) == Some(pid)
+            })
+            .map(|e| e.window.clone())
+        {
+            self.apply_launch_focus(&window);
+        }
+        true
+    }
+    pub(crate) fn apply_launch_focus(&mut self, window: &Window) {
+        let Some(grant) = &self.launch_focus else {
+            return;
+        };
+        if grant.at.elapsed() > TTL
+            || grant.workspace != self.workspace
+            || !self.launch_focus_allowed()
+        {
+            self.launch_focus = None;
+            return;
+        }
+        if self.window_pid(window) != Some(grant.pid) {
+            return;
+        }
+        if !self.windows.iter().any(|e| {
+            &e.window == window
+                && e.workspace == grant.workspace
+                && !e.minimized
+                && e.handle.is_some()
+        }) {
+            return;
+        }
+        self.launch_focus = None;
+        self.focus_window(window);
+    }
     fn activation_source(&self, data: &XdgActivationTokenData, workspace: usize) -> bool {
         if self.lock.active()
             || self.popup_grab.is_some()
@@ -80,6 +150,13 @@ impl Server {
             })
     }
     pub(crate) fn refresh_activation(&mut self) {
+        if self
+            .launch_focus
+            .as_ref()
+            .is_some_and(|g| g.at.elapsed() > TTL || g.workspace != self.workspace)
+        {
+            self.launch_focus = None;
+        }
         if self.lock.active() {
             self.clear_activation();
             return;
@@ -94,6 +171,7 @@ impl Server {
         }
     }
     pub(crate) fn clear_activation(&mut self) {
+        self.launch_focus = None;
         self.activation.retain_tokens(|_, _| false);
         self.pending_activation = None;
         self.activation_serial = None;

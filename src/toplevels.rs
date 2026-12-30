@@ -77,6 +77,7 @@ impl Server {
                 let placement = entry.placement;
                 self.place(window, placement);
                 self.apply_pending_activation(window);
+                self.apply_launch_focus(window);
             }
         } else if !mapped && entry.handle.is_some() {
             if let Some(handle) = entry.handle.take() {

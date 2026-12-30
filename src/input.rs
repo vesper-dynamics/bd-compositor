@@ -450,6 +450,9 @@ impl Server {
                     .expect("registered nested keyboard");
                 let key = event.key_code().raw();
                 let pressed = event.state() == smithay::backend::input::KeyState::Pressed;
+                if pressed {
+                    self.launch_focus = None;
+                }
                 let grabbed = keyboard.is_grabbed();
                 let serial = SERIAL_COUNTER.next_serial();
                 let focus = keyboard.current_focus();
@@ -686,6 +689,9 @@ impl Server {
                 self.motion(position, event.time_msec())
             }
             InputEvent::PointerButton { event } => {
+                if event.state() == ButtonState::Pressed {
+                    self.launch_focus = None;
+                }
                 self.idle.activity(std::time::Instant::now());
                 self.button(event.button_code(), event.state(), event.time_msec())
             }

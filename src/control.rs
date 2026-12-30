@@ -34,6 +34,7 @@ enum Action {
     SetTiling { workspace: usize, enabled: bool },
     MoveWindow { id: String, workspace: usize },
     Activate { id: String },
+    LaunchFocus { pid: u32, workspace: usize },
     Minimize { id: String },
     Close { id: String },
     ShowDesktop,
@@ -177,7 +178,15 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         }
         Action::Workspace { index } if index < 4 => server.switch_workspace(index),
         Action::Workspace { .. } => return Response::error("unknown workspace"),
-        Action::ShowDesktop => server.toggle_show_desktop(),
+        Action::ShowDesktop => {
+            server.launch_focus = None;
+            server.toggle_show_desktop();
+        }
+        Action::LaunchFocus { pid, workspace } => {
+            if !server.grant_launch_focus(pid, workspace) {
+                return Response::error("launch focus expired or unavailable");
+            }
+        }
         Action::Close { id } => {
             let Some(window) = server
                 .windows
@@ -196,6 +205,7 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
             server.close_window(&window);
         }
         Action::Activate { id } | Action::Minimize { id } => {
+            server.launch_focus = None;
             let Some((window, workspace)) = server
                 .windows
                 .iter()

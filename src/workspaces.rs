@@ -7,6 +7,7 @@ impl Server {
         if self.lock.active() || next >= self.workspace_focus.len() || next == self.workspace {
             return;
         }
+        self.launch_focus = None;
         self.cancel_data_drag(0);
         if let Some(focused) = self.focused_window() {
             self.workspace_focus[self.workspace] = Some(focused);
