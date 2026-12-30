@@ -344,3 +344,148 @@ fn external_probe() {
         assert!(server.lock.surface().is_none());
     }
 }
+
+/// Actual packaged swaylock + pam_unix, synthetic account only. The user/mount
+/// namespace and private credential database are mandatory before spawning.
+#[test]
+#[ignore = "requires scripts/swaylock-pam-smoke and a verified swaylock binary"]
+fn external_swaylock_pam() {
+    use smithay::{
+        backend::input::KeyState,
+        input::keyboard::{FilterResult, Keycode},
+        utils::SERIAL_COUNTER,
+    };
+    use std::{
+        os::fd::OwnedFd,
+        process::{Command, Stdio},
+    };
+    assert_eq!(
+        std::env::var("BD_SWAYLOCK_PAM_FIXTURE").as_deref(),
+        Ok("private-synthetic")
+    );
+    assert_eq!(
+        std::fs::read_to_string("/etc/bd-lock-fixture-only")
+            .unwrap()
+            .trim(),
+        "BD_LOCK_SYNTHETIC_ONLY"
+    );
+    let map = std::fs::read_to_string("/proc/self/uid_map").unwrap();
+    let uid: Vec<_> = map.split_whitespace().collect();
+    assert_eq!(uid.len(), 3);
+    assert_eq!(uid[0], "0");
+    assert_ne!(uid[1], "0");
+    assert_eq!(uid[2], "1");
+    let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+    for path in ["/etc", "/tmp", "/run", "/var/log"] {
+        assert!(
+            mounts
+                .lines()
+                .any(|line| line.split_whitespace().nth(4) == Some(path)
+                    && line.contains(" - tmpfs "))
+        );
+    }
+    let locker = std::env::var_os("BD_SWAYLOCK_BINARY").unwrap();
+    let (mut display, mut server) = Server::new(640, 480).unwrap();
+    server.register_lock_global();
+    let (left, right) = UnixStream::pair().unwrap();
+    server.insert_locker(left).unwrap();
+    let fd: OwnedFd = right.into();
+    let mut child = Command::new(locker)
+        .env_clear()
+        .env("WAYLAND_SOCKET", "0")
+        .env("HOME", "/tmp")
+        .env("XDG_RUNTIME_DIR", "/run/fixture")
+        .env("LC_ALL", "C")
+        .env("FONTCONFIG_FILE", "/etc/fonts.conf")
+        .args([
+            "--config",
+            "/dev/null",
+            "--color",
+            "101217",
+            "--ignore-empty-password",
+        ])
+        .stdin(Stdio::from(fd))
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+
+    let step = |display: &mut smithay::reexports::wayland_server::Display<Server>,
+                server: &mut Server| {
+        display.dispatch_clients(server).unwrap();
+        if server.lock.awaiting_presentation() {
+            server.lock_presented();
+        }
+        server.refresh();
+        display.flush_clients().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let wait_for = |display: &mut smithay::reexports::wayland_server::Display<Server>,
+                    server: &mut Server,
+                    check: &dyn Fn(&Server) -> bool,
+                    ms: u64| {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            step(display, server);
+            if check(server) {
+                return true;
+            }
+        }
+        false
+    };
+    let ready = wait_for(
+        &mut display,
+        &mut server,
+        &|s| s.lock.surface().is_some(),
+        5000,
+    );
+    if !ready {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("real swaylock failed to map a valid lock surface");
+    }
+    let keyboard = server.seat.get_keyboard().unwrap();
+    let type_keys = |keys: &[u32],
+                     display: &mut smithay::reexports::wayland_server::Display<Server>,
+                     server: &mut Server| {
+        for &key in keys {
+            for state in [KeyState::Pressed, KeyState::Released] {
+                keyboard.input::<(), _>(
+                    server,
+                    Keycode::from(key + 8),
+                    state,
+                    SERIAL_COUNTER.next_serial(),
+                    0,
+                    |_, _, _| FilterResult::Forward,
+                );
+                step(display, server);
+            }
+        }
+    };
+    // Incorrect synthetic password "bad", then return. The real PAM module
+    // must refuse it: the compositor does not accept a timed unlock.
+    type_keys(&[48, 30, 32, 28], &mut display, &mut server);
+    let wrong_unlocked = wait_for(&mut display, &mut server, &|s| !s.lock.active(), 1500);
+    if wrong_unlocked {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("wrong synthetic password unlocked");
+    }
+    // Correct synthetic password "dragon" (nothing from the actual machine).
+    type_keys(&[32, 19, 30, 34, 24, 49, 28], &mut display, &mut server);
+    let correct = wait_for(&mut display, &mut server, &|s| !s.lock.active(), 5000);
+    if !correct {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("correct synthetic password did not unlock");
+    }
+    let end = Instant::now() + Duration::from_secs(2);
+    while child.try_wait().unwrap().is_none() && Instant::now() < end {
+        step(&mut display, &mut server);
+    }
+    if child.try_wait().unwrap().is_none() {
+        let _ = child.kill();
+    }
+    assert!(child.wait().unwrap().success());
+    println!("PASS real swaylock + isolated pam_unix: incorrect refused, correct unlock");
+}

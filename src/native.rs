@@ -1,6 +1,8 @@
 //! Explicit single-output DRM/KMS backend, restricted to a separate active VT.
+mod dev_reload_marker;
 mod guard;
 mod input_config;
+mod locker;
 mod modes;
 mod scanout;
 mod session;
@@ -41,6 +43,7 @@ pub struct Config {
     vrr: bool,
     managed_session: bool,
     polkit_agent: bool,
+    secure_locker: bool,
 }
 impl Config {
     /// Parse native options and literal program arguments without opening devices.
@@ -73,8 +76,11 @@ impl Config {
                 "--polkit-agent" if pair[1] == "on" && !config.polkit_agent => {
                     config.polkit_agent = true
                 }
+                "--secure-lock" if pair[1] == "on" && !config.secure_locker => {
+                    config.secure_locker = true
+                }
                 "--device" | "--connector" | "--output-id" | "--mode" | "--vrr"
-                | "--managed-session" | "--polkit-agent" => {
+                | "--managed-session" | "--polkit-agent" | "--secure-lock" => {
                     return Err("duplicate or empty native output option".into());
                 }
                 _ => launch.extend_from_slice(pair),
@@ -109,6 +115,9 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }
     // Atomic signal flag does not block signals inherited by spawned clients.
     let interrupted = Arc::new(AtomicBool::new(false));
+    let reload_shell = Arc::new(AtomicBool::new(false));
+    // Only a user-invoked development overlay opts into the reload signal.
+    let dev_reload = dev_reload_marker::prepare(&reload_shell)?;
     for signal in [
         signal_hook::consts::SIGINT,
         signal_hook::consts::SIGTERM,
@@ -142,6 +151,14 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         profile.apply_keyboard(&mut server)?;
     }
     server.native = true;
+    if config.secure_locker {
+        if std::path::Path::new("/usr/bin/swaylock").is_file() {
+            server.register_lock_global();
+            server.locker_available = true;
+        } else {
+            eprintln!("Secure lock unavailable: install swaylock");
+        }
+    }
     server.enable_pointer_extensions();
     server.enable_dmabuf(&scanout.renderer);
     if config.launch.screencopy {
@@ -162,7 +179,10 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let mut shell_child = None;
+    let mut shell_restart =
+        crate::shell_restart::ShellRestart::new(server.launch_config.media_keys);
     let mut polkit_child: Option<std::process::Child> = None;
+    let mut locker = locker::Supervisor::default();
     let frame_interval = Duration::from_secs_f64(1000.0 / f64::from(mode.refresh.max(1)));
     let mut runtime = Runtime {
         server,
@@ -175,6 +195,7 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         start: Instant::now(),
         frame_interval,
         pending_since: None,
+        blank_lock_pending: false,
         buttons: Default::default(),
     };
     let handle = event_loop.handle();
@@ -222,6 +243,11 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             DrmEvent::VBlank(crtc) => match state.scanout.presented(crtc) {
                 Ok(true) => {
                     state.pending_since = None;
+                    // Only the exact submitted black frame's page-flip can
+                    // acknowledge the lock; an in-flight ordinary frame cannot.
+                    if std::mem::take(&mut state.blank_lock_pending) {
+                        state.server.lock_presented();
+                    }
                     crate::scene::frame_callbacks(
                         &state.server,
                         state.start.elapsed(),
@@ -335,19 +361,24 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 break;
             }
             children.reap();
-            if let Some(child) = shell_child.as_mut()
-                && !matches!(child.try_wait(), Ok(None))
-            {
-                shell_child = None;
-                control = None;
-                runtime.server.launch_config.media_keys = false;
-                runtime.server.media_keys.clear();
-                runtime.server.overview_requested = false;
-            }
+            let active = runtime.active && runtime.session.is_active();
+            let reload = dev_reload.is_some()
+                && active
+                && !runtime.server.lock.active()
+                && reload_shell.swap(false, Ordering::Relaxed);
+            shell_restart.tick(
+                &mut shell_child,
+                &mut runtime.server,
+                control.as_ref(),
+                socket,
+                active,
+                reload,
+            );
             if let Some(control) = control.as_mut() {
                 control.pump(&mut runtime.server);
             }
             if runtime.active && runtime.session.is_active() {
+                locker.tick(&mut runtime.server);
                 runtime
                     .server
                     .validate_imports(&mut runtime.scanout.renderer);
@@ -358,7 +389,9 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     runtime
                         .server
                         .capture_pending(&mut runtime.scanout.renderer);
+                    let blank = runtime.server.lock.awaiting_presentation();
                     runtime.scanout.draw(&runtime.server)?;
+                    runtime.blank_lock_pending = blank;
                     runtime.pending_since = Some(Instant::now());
                 } else if runtime
                     .pending_since
@@ -379,6 +412,7 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }
         Ok(())
     })();
+    locker.stop();
     if let Some(mut child) = polkit_child {
         let _ = child.kill();
         let _ = child.wait();

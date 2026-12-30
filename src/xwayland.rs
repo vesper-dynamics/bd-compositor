@@ -182,6 +182,9 @@ impl XwmHandler for Server {
             .and_then(|window| self.windows.iter().find(|w| w.window == window))
             .and_then(|w| w.handle.as_ref())
         {
+            if self.lock.active() {
+                return;
+            }
             handle.send_title(&surface.title());
             handle.send_app_id(&surface.class());
             handle.send_done();
@@ -212,12 +215,8 @@ impl XwmHandler for Server {
         }
     }
     fn move_request(&mut self, _: XwmId, surface: X11Surface, _: u32) {
-        if let Some((window, start, rect)) = self.valid_x11_drag(&surface) {
-            self.drag = Some(crate::input::Drag::Move {
-                window,
-                start,
-                origin: rect.loc,
-            });
+        if let Some((window, start, rect)) = self.valid_x11_drag(&surface, true) {
+            self.start_move(window, start, rect);
         }
     }
     fn resize_request(&mut self, _: XwmId, surface: X11Surface, _: u32, edge: ResizeEdge) {
@@ -232,7 +231,7 @@ impl XwmHandler for Server {
             BottomLeft => (true, false, false, true),
             BottomRight => (false, true, false, true),
         };
-        if let Some((window, start, rect)) = self.valid_x11_drag(&surface) {
+        if let Some((window, start, rect)) = self.valid_x11_drag(&surface, false) {
             self.drag = Some(crate::input::Drag::Resize {
                 window,
                 start,

@@ -40,6 +40,7 @@ enum Action {
     ShowDesktop,
     Logout,
     CancelLogout,
+    Lock,
     Workspace { index: usize },
 }
 #[derive(Serialize)]
@@ -82,6 +83,9 @@ struct Response {
     ok: bool,
     native_session: bool,
     logout_pending: bool,
+    lock_available: bool,
+    lock_starting: bool,
+    lock_notice: Option<&'static str>,
     workspace: usize,
     windows: Vec<WindowState>,
     tiling: [bool; 4],
@@ -107,6 +111,9 @@ impl Response {
             ok: false,
             native_session: false,
             logout_pending: false,
+            lock_available: false,
+            lock_starting: false,
+            lock_notice: None,
             workspace: 0,
             windows: vec![],
             tiling: [false; 4],
@@ -184,6 +191,15 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         }
         Action::Workspace { index } if index < 4 => server.switch_workspace(index),
         Action::Workspace { .. } => return Response::error("unknown workspace"),
+        Action::Lock => {
+            if !server.native_session() || !server.locker_available || server.logout_pending {
+                return Response::error("secure lock unavailable");
+            }
+            if !server.lock_requested && !server.lock_starting {
+                server.lock_notice = None;
+                server.lock_requested = true;
+            }
+        }
         Action::Logout => {
             if !server.request_logout() {
                 return Response::error("logout unavailable");
@@ -277,6 +293,10 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
                     crate::window_state::Placement::Fullscreen => "fullscreen",
                     crate::window_state::Placement::Left => "left",
                     crate::window_state::Placement::Right => "right",
+                    crate::window_state::Placement::TopLeft => "top-left",
+                    crate::window_state::Placement::TopRight => "top-right",
+                    crate::window_state::Placement::BottomLeft => "bottom-left",
+                    crate::window_state::Placement::BottomRight => "bottom-right",
                 },
                 committed_geometry: server
                     .space
@@ -345,6 +365,9 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         ok: true,
         native_session: server.native_session(),
         logout_pending: server.logout_pending && !server.logout_ready(),
+        lock_available: server.native_session() && server.locker_available,
+        lock_starting: server.lock_requested || server.lock_starting,
+        lock_notice: server.lock_notice,
         workspace: server.workspace,
         windows,
         tiling: server.workspace_layout.map(|p| p.enabled()),

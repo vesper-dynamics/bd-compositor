@@ -1,8 +1,17 @@
 //! Session-local clipboard and drag-and-drop policy. Payloads flow directly
 //! between Wayland clients through protocol file descriptors, never via logs.
 use crate::server::Server;
+use smithay::reexports::wayland_protocols::wp::primary_selection::zv1::server::{
+    zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1 as PrimaryManager,
+    zwp_primary_selection_device_v1::{
+        self as primary_device, ZwpPrimarySelectionDeviceV1 as PrimaryDevice,
+    },
+    zwp_primary_selection_source_v1::{
+        self as primary_source, ZwpPrimarySelectionSourceV1 as PrimarySource,
+    },
+};
+use smithay::reexports::wayland_server::backend::ClientId;
 use smithay::{
-    delegate_primary_selection,
     input::{Seat, pointer::MotionEvent},
     reexports::wayland_server::{
         Client, DataInit, Dispatch, DisplayHandle, Resource, delegate_dispatch,
@@ -18,18 +27,24 @@ use smithay::{
     wayland::{
         compositor::{SurfaceAttributes, with_states},
         selection::{
-            SelectionHandler,
+            SelectionTarget,
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, DataDeviceUserData,
                 DataSourceUserData, ServerDndGrabHandler, set_data_device_focus,
+                with_source_metadata,
             },
             primary_selection::{
-                PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
+                PrimaryDeviceManagerGlobalData, PrimaryDeviceUserData, PrimarySelectionHandler,
+                PrimarySelectionState, PrimarySourceUserData, set_primary_focus,
             },
         },
     },
 };
 use std::os::fd::OwnedFd;
+
+mod gate;
+pub(crate) use gate::SelectionGate;
+use gate::{SelectionOwner, bounded_mimes};
 
 pub(crate) struct DataDrag {
     origin: WlSurface,
@@ -142,9 +157,6 @@ impl Server {
         self.input_authority = None;
     }
 }
-impl SelectionHandler for Server {
-    type SelectionUserData = ();
-}
 impl DataDeviceHandler for Server {
     fn data_device_state(&self) -> &DataDeviceState {
         &self.data
@@ -186,7 +198,90 @@ impl ServerDndGrabHandler for Server {
 delegate_global_dispatch!(Server: [WlDataDeviceManager: ()] => DataDeviceState);
 delegate_dispatch!(Server: [WlDataDeviceManager: ()] => DataDeviceState);
 delegate_dispatch!(Server: [WlDataSource: DataSourceUserData] => DataDeviceState);
-delegate_primary_selection!(Server);
+delegate_global_dispatch!(Server: [PrimaryManager: PrimaryDeviceManagerGlobalData] => PrimarySelectionState);
+delegate_dispatch!(Server: [PrimaryManager: ()] => PrimarySelectionState);
+impl Dispatch<PrimarySource, PrimarySourceUserData> for Server {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        resource: &PrimarySource,
+        request: primary_source::Request,
+        data: &PrimarySourceUserData,
+        dh: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        if let primary_source::Request::Offer { mime_type } = &request {
+            let id = resource.id();
+            if (!state.selection_gate.primary_mime.contains_key(&id)
+                && state.selection_gate.primary_mime.len() >= 256)
+                || mime_type.is_empty()
+                || mime_type.len() > 512
+                || mime_type.chars().any(char::is_control)
+            {
+                return;
+            }
+            let list = state.selection_gate.primary_mime.entry(id).or_default();
+            if list.len() >= 128 {
+                return;
+            }
+            list.push(mime_type.clone());
+        }
+        <PrimarySelectionState as Dispatch<PrimarySource, PrimarySourceUserData, Self>>::request(
+            state, client, resource, request, data, dh, init,
+        );
+    }
+    fn destroyed(
+        state: &mut Self,
+        client: ClientId,
+        resource: &PrimarySource,
+        data: &PrimarySourceUserData,
+    ) {
+        state.selection_gate.primary_mime.remove(&resource.id());
+        <PrimarySelectionState as Dispatch<PrimarySource, PrimarySourceUserData, Self>>::destroyed(
+            state, client, resource, data,
+        );
+    }
+}
+impl Dispatch<PrimaryDevice, PrimaryDeviceUserData> for Server {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        resource: &PrimaryDevice,
+        request: primary_device::Request,
+        data: &PrimaryDeviceUserData,
+        dh: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        if let primary_device::Request::SetSelection { source, .. } = request {
+            if !state.selection_authorized(&resource.id()) {
+                return;
+            }
+            match source {
+                Some(source) => {
+                    let Some(mimes) = state
+                        .selection_gate
+                        .primary_mime
+                        .get(&source.id())
+                        .cloned()
+                        .and_then(bounded_mimes)
+                    else {
+                        return;
+                    };
+                    state.set_revocable_selection(
+                        SelectionTarget::Primary,
+                        Some(SelectionOwner::Primary(source)),
+                        mimes,
+                    );
+                }
+                None => state.set_revocable_selection(SelectionTarget::Primary, None, vec![]),
+            }
+            return;
+        }
+        <PrimarySelectionState as Dispatch<PrimaryDevice, PrimaryDeviceUserData, Self>>::request(
+            state, client, resource, request, data, dh, init,
+        );
+    }
+}
 impl Dispatch<WlDataDevice, DataDeviceUserData> for Server {
     fn request(
         state: &mut Self,
@@ -197,6 +292,28 @@ impl Dispatch<WlDataDevice, DataDeviceUserData> for Server {
         dh: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
+        if let wl_data_device::Request::SetSelection { source, .. } = request {
+            if !state.selection_authorized(&resource.id()) {
+                return;
+            }
+            match source {
+                Some(source) => {
+                    let Some(mimes) = with_source_metadata(&source, |m| m.mime_types.clone())
+                        .ok()
+                        .and_then(bounded_mimes)
+                    else {
+                        return;
+                    };
+                    state.set_revocable_selection(
+                        SelectionTarget::Clipboard,
+                        Some(SelectionOwner::Clipboard(source)),
+                        mimes,
+                    );
+                }
+                None => state.set_revocable_selection(SelectionTarget::Clipboard, None, vec![]),
+            }
+            return;
+        }
         if let wl_data_device::Request::StartDrag { origin, serial, .. } = &request
             && !state.valid_data_drag(origin, (*serial).into())
         {

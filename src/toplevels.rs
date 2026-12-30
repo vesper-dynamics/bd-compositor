@@ -63,7 +63,9 @@ impl Server {
             entry.restoring_floating = false;
         }
         if mapped && entry.handle.is_none() {
-            let (title, app_id) = if let Some(top) = window.toplevel() {
+            let (title, app_id) = if self.lock.active() {
+                ("Window".into(), String::new())
+            } else if let Some(top) = window.toplevel() {
                 metadata(top)
             } else if let Some(x11) = window.x11_surface() {
                 (x11.title(), x11.class())
@@ -89,7 +91,30 @@ impl Server {
             self.clear_focus_if_hidden(window);
         }
     }
+    pub(crate) fn publish_unlocked_metadata(&self) {
+        if self.lock.active() {
+            return;
+        }
+        for entry in &self.windows {
+            let Some(handle) = entry.handle.as_ref() else {
+                continue;
+            };
+            let (title, app_id) = if let Some(top) = entry.window.toplevel() {
+                metadata(top)
+            } else if let Some(x11) = entry.window.x11_surface() {
+                (x11.title(), x11.class())
+            } else {
+                continue;
+            };
+            handle.send_title(&title);
+            handle.send_app_id(&app_id);
+            handle.send_done();
+        }
+    }
     pub(crate) fn update_toplevel_metadata(&mut self, top: &ToplevelSurface) {
+        if self.lock.active() {
+            return;
+        }
         let Some(window) = self.window_for(top.wl_surface()) else {
             return;
         };

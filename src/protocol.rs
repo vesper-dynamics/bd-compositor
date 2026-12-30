@@ -129,12 +129,8 @@ impl XdgShellHandler for Server {
         surface.send_repositioned(token);
     }
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
-        if let Some((window, start, rect)) = self.valid_drag(&surface, &seat, serial) {
-            self.drag = Some(crate::input::Drag::Move {
-                window,
-                start,
-                origin: rect.loc,
-            });
+        if let Some((window, start, rect)) = self.valid_drag(&surface, &seat, serial, true) {
+            self.start_move(window, start, rect);
         }
     }
     fn resize_request(
@@ -156,7 +152,7 @@ impl XdgShellHandler for Server {
             BottomRight => (false, true, false, true),
             _ => return,
         };
-        if let Some((window, start, rect)) = self.valid_drag(&surface, &seat, serial) {
+        if let Some((window, start, rect)) = self.valid_drag(&surface, &seat, serial, false) {
             if rect.size.w <= 0 || rect.size.h <= 0 {
                 return;
             }

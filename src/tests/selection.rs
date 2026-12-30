@@ -286,6 +286,7 @@ enum Command {
     Motion(i32, i32),
     Button(ButtonState),
     Cancel,
+    Revoke,
     Inspect,
     Stop,
 }
@@ -325,6 +326,7 @@ fn two_client_clipboard_primary_and_validated_drag_drop() {
                     Command::Motion(x, y) => server.motion((f64::from(x), f64::from(y)).into(), 1),
                     Command::Button(state) => server.button(BUTTON, state, 2),
                     Command::Cancel => server.cancel_data_drag(3),
+                    Command::Revoke => server.revoke_selections(),
                     Command::Inspect => {}
                     Command::Stop => {
                         answers.send(false).unwrap();
@@ -378,6 +380,46 @@ fn two_client_clipboard_primary_and_validated_drag_drop() {
     b.roundtrip();
     a.roundtrip();
     read_exact_fixture(reader, b"private primary");
+
+    // Lock entry revokes already-delivered offers even if their original
+    // source client ignores cancelled(). Neither clipboard nor primary
+    // may be read through a previously retained object.
+    let old_clipboard = b.state.clipboard.clone().unwrap();
+    let old_primary = b.state.primary.clone().unwrap();
+    command(&tx, &rx, Command::Revoke);
+    b.roundtrip();
+    a.roundtrip();
+    let (reader, writer) = UnixStream::pair().unwrap();
+    old_clipboard.receive(MIME.into(), writer.as_fd());
+    drop(writer);
+    b.roundtrip();
+    a.roundtrip();
+    read_exact_fixture(reader, b"");
+    let (reader, writer) = UnixStream::pair().unwrap();
+    old_primary.receive(MIME.into(), writer.as_fd());
+    drop(writer);
+    b.roundtrip();
+    a.roundtrip();
+    read_exact_fixture(reader, b"");
+    assert!(b.state.clipboard.is_none() && b.state.primary.is_none());
+    // Unlocked ordinary copy/paste is still available afterwards.
+    command(&tx, &rx, Command::Focus(0));
+    a.roundtrip();
+    let copied = a.source(b"new clipboard");
+    a.device.set_selection(Some(&copied), 3);
+    a.roundtrip();
+    command(&tx, &rx, Command::Focus(1));
+    b.roundtrip();
+    let (reader, writer) = UnixStream::pair().unwrap();
+    b.state
+        .clipboard
+        .as_ref()
+        .unwrap()
+        .receive(MIME.into(), writer.as_fd());
+    drop(writer);
+    b.roundtrip();
+    a.roundtrip();
+    read_exact_fixture(reader, b"new clipboard");
 
     // Start on A's exposed corner; B receives no authority even if it guesses A's serial.
     command(&tx, &rx, Command::Motion(10, 10));

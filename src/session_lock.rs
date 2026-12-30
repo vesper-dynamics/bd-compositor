@@ -1,6 +1,5 @@
-//! Single-output session-lock protocol/state foundation. Registration is
-//! private-test-only: no runtime backend can currently prove presentation and
-//! safe seat isolation. No real authentication or recovery path is provided.
+//! Single-output lock state. Only explicitly designated private locker clients
+//! can bind the global; native acknowledgement is gated on real DRM presentation.
 use crate::server::{ClientState, Server};
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
@@ -21,7 +20,7 @@ use smithay::{
     wayland::compositor::{BufferAssignment, SurfaceAttributes, get_role, give_role, with_states},
 };
 use std::collections::VecDeque;
-#[cfg(test)]
+#[cfg(any(test, feature = "drm"))]
 use std::sync::Arc;
 
 const ROLE: &str = "ext_session_lock_surface_v1";
@@ -56,7 +55,7 @@ impl LockState {
     pub(crate) fn active(&self) -> bool {
         self.phase != Phase::Open
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "drm"))]
     pub(crate) fn awaiting_presentation(&self) -> bool {
         self.phase == Phase::Blanking
     }
@@ -82,18 +81,22 @@ impl LockState {
 impl Server {
     #[cfg(test)]
     pub(crate) fn enable_session_lock(&self) {
-        // Smithay's existing selection offer objects can request old data even
-        // after focus moves. Until those offers are revocable, omit BOTH data
-        // globals for the entire experimental session, before ANY client binds.
+        // Keep the original minimal protocol test fixture: no data/discovery
+        // globals are exposed. Native uses the separately tested revocable data
+        // relay and metadata suspension instead.
         self.dh.remove_global::<Self>(self.data.global());
         self.dh.remove_global::<Self>(self.primary.global());
         // Likewise omit toplevel discovery for the whole experimental session;
         // internal handles remain solely for ordinary window layout.
         self.dh.remove_global::<Self>(self.toplevels.global());
+        self.register_lock_global();
+    }
+    #[cfg(any(test, feature = "drm"))]
+    pub(crate) fn register_lock_global(&self) {
         self.dh
             .create_global::<Self, manager::ExtSessionLockManagerV1, _>(1, ());
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "drm"))]
     pub(crate) fn insert_locker(
         &self,
         stream: std::os::unix::net::UnixStream,
@@ -109,9 +112,12 @@ impl Server {
     }
     fn begin_lock(&mut self, owner: lock::ExtSessionLockV1) {
         eprintln!("Experimental lock: blanking");
+        self.lock_starting = false;
+        self.lock_notice = None;
         self.lock.phase = Phase::Blanking;
         self.lock.owner = Some(owner);
         self.fail_pending_capture();
+        self.revoke_selections();
         self.pending_launch = None;
         self.media_keys.clear();
         self.overview_requested = false;
@@ -145,12 +151,12 @@ impl Server {
         }
         self.cursor = CursorImageStatus::Hidden;
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "drm"))]
     pub(crate) fn lock_presented(&mut self) {
         // Called by backend only after the opaque blank frame is presented.
         if self.lock.phase == Phase::Blanking {
             if let Some(owner) = self.lock.owner.as_ref().filter(|owner| owner.is_alive()) {
-                eprintln!("Experimental lock: test harness confirmed presentation");
+                eprintln!("Session lock: opaque blank frame presented");
                 owner.locked();
                 self.lock.phase = Phase::Locked;
                 self.refresh_lock_focus();
@@ -160,7 +166,7 @@ impl Server {
         }
     }
     fn abandon_lock(&mut self) {
-        eprintln!("Experimental lock: abandoned, black until nested session exit");
+        eprintln!("Session lock: abandoned; display remains black until session exit");
         self.lock.abandon();
         self.reset_lock_focus();
     }
@@ -176,6 +182,7 @@ impl Server {
     }
     fn finish_unlock(&mut self) {
         self.lock = LockState::default();
+        self.publish_unlocked_metadata();
         self.cursor = CursorImageStatus::default_named();
         // No normal focus until a fresh click. All lock-held keys/buttons
         // have been released, so re-entry cannot disclose lock input.

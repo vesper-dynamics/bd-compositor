@@ -22,6 +22,7 @@ pub(super) struct Runtime {
     pub(super) start: Instant,
     pub(super) frame_interval: Duration,
     pub(super) pending_since: Option<Instant>,
+    pub(super) blank_lock_pending: bool,
     pub(super) buttons: std::collections::BTreeSet<u32>,
 }
 impl Runtime {
@@ -43,6 +44,8 @@ impl Runtime {
         self.server.native_vt = None;
 
         self.pending_since = None;
+        self.blank_lock_pending = false;
+        self.server.lock_requested = false;
         self.server
             .cancel_data_drag(self.start.elapsed().as_millis() as u32);
         let serial = SERIAL_COUNTER.next_serial();

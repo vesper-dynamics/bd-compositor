@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Real, private PAM authentication via a separately verified packaged swaylock.
+# The synthetic credential database is never the user's machine database.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+locker=$(realpath "${1:?provide a verified swaylock executable under the checkout}")
+case "$locker" in "$root"/target/*) ;; *) echo "Use a verified local test binary in target/" >&2; exit 2;; esac
+test -x "$locker"
+binary=$(cargo test --locked --lib --no-run --message-format=json | python3 -c 'import sys,json
+for line in sys.stdin:
+    d=json.loads(line)
+    if d.get("reason")=="compiler-artifact" and d.get("profile",{}).get("test") and d.get("target",{}).get("name")=="bd_compositor" and d.get("executable"):
+        print(d["executable"])')
+test -x "$binary"
+unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
+    set -euo pipefail
+    read -r inside outside count </proc/self/uid_map
+    test "$inside" = 0 && test "$outside" != 0 && test "$count" = 1
+    for directory in /etc /tmp /run /var/log; do
+        mount -t tmpfs -o mode=755,size=32M tmpfs "$directory"
+        test "$(stat -f -c %T "$directory")" = tmpfs
+    done
+    chmod 1777 /tmp
+    umask 077
+    mkdir /etc/pam.d /run/fixture /tmp/fonts
+    printf "BD_LOCK_SYNTHETIC_ONLY\n" >/etc/bd-lock-fixture-only
+    printf "passwd: files\ngroup: files\nshadow: files\n" >/etc/nsswitch.conf
+    printf "root:x:0:0:synthetic fixture:/tmp:/bin/false\n" >/etc/passwd
+    printf "root:x:0:\n" >/etc/group
+    hash=$(printf "%s\n" dragon | /usr/bin/openssl passwd -6 -salt BDfixtureOnly -stdin)
+    printf "root:%s:20000:0:99999:7:::\n" "$hash" >/etc/shadow
+    chmod 644 /etc/passwd /etc/group /etc/nsswitch.conf
+    printf "auth required /usr/lib/security/pam_unix.so nodelay\naccount required /usr/lib/security/pam_unix.so\n" >/etc/pam.d/swaylock
+    printf "<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>\n" >/etc/fonts.conf
+    env -i PATH=/usr/bin:/bin HOME=/tmp BD_SWAYLOCK_PAM_FIXTURE=private-synthetic BD_SWAYLOCK_BINARY="$1" "$2" --ignored --exact lock_test::external_swaylock_pam --nocapture
+' bash "$locker" "$binary"

@@ -161,6 +161,39 @@ pub(crate) fn render(
     let mut frame = renderer.render(framebuffer, size, transform)?;
     frame.clear(Color32F::new(0.07, 0.06, 0.09, 1.0), &[damage])?;
     draw_render_elements(&mut frame, scale, &elements, &[damage])?;
+    if let Some(next) = server.snap_preview
+        && let Some(rect) = crate::snap::rectangle(
+            next,
+            layer_map_for_output(&server.output).non_exclusive_zone(),
+        )
+        && let Some(rect) = rect.to_physical_precise_round(scale).intersection(damage)
+    {
+        // A restrained translucent fill and 2 px outline, not a new window.
+        frame.draw_solid(
+            rect,
+            &[Rectangle::from_size(rect.size)],
+            Color32F::new(0.12, 0.18, 0.28, 0.30),
+        )?;
+        let t = 2.min(rect.size.w).min(rect.size.h);
+        for border in [
+            Rectangle::new(rect.loc, (rect.size.w, t).into()),
+            Rectangle::new(
+                (rect.loc.x, rect.loc.y + rect.size.h - t).into(),
+                (rect.size.w, t).into(),
+            ),
+            Rectangle::new(rect.loc, (t, rect.size.h).into()),
+            Rectangle::new(
+                (rect.loc.x + rect.size.w - t, rect.loc.y).into(),
+                (t, rect.size.h).into(),
+            ),
+        ] {
+            frame.draw_solid(
+                border,
+                &[Rectangle::from_size(border.size)],
+                Color32F::new(0.42, 0.55, 0.78, 0.9),
+            )?;
+        }
+    }
     if draw_named_cursor
         && matches!(cursor, CursorImageStatus::Named(_))
         && let Some(pointer) = server.seat.get_pointer()

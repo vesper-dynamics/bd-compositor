@@ -163,3 +163,26 @@ exercised. The installed KDE authentication agent, if available, is
 explicitly scoped to the new native session as a transitional provider.
 Secure locker activation remains disabled until presentation/selection
 revocation and real authentication are validated.
+
+## Local working-day iteration — do not publish/package until requested
+
+- `snap.rs` owns pure half/quarter/top-maximize geometry; pointer movement
+  previews and commits only on actual release, respects usable work area,
+  and restores prior floating size on drag-out. Real private GPUI Settings
+  top-right quarter/restore passed.
+- `shell_restart.rs` is the replaceable shell child supervisor, preserves
+  ordinary clients and private control identity, bounds crash loops.
+  `native/dev_reload_marker.rs` opts in only for the local dev overlay.
+  The private Split test killed the shell and saw the same ordinary app
+  survive with the new shell layers. Native manual reload remains for
+  the user to exercise. GPU/KMS renderer reset recovery is not implemented.
+- `selection/gate.rs` proxies data FDs with revocable generation identity;
+  real two-client clipboard/primary tests prove old offers yield EOF after
+  revoke, and fresh copy works. `native/locker.rs` starts trusted swaylock
+  on a private Wayland socket, with the real native blank-frame page-flip
+  acknowledgment. Lock is explicit opt-in, installed swaylock required;
+  no user credential handling in Baby Dragon. The official signed
+  swaylock 1.8.6 binary passed isolated pam_unix wrong/correct password
+  authentication, simulated presentation in the protocol fixture.
+  Physical native lock scanout/auth/VT-loss still require local testing;
+  do not claim unattended session readiness yet.

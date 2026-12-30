@@ -83,6 +83,8 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
         } else {
             None
         };
+    let mut shell_restart =
+        crate::shell_restart::ShellRestart::new(server.launch_config.media_keys);
     let start = Instant::now();
     let mut last_client_frame = Instant::now();
     let mut children = Children::default();
@@ -120,14 +122,15 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
             server.refresh();
             server.capture_pending(backend.renderer());
             children.reap();
-            if let Some(child) = shell_child.as_mut()
-                && !matches!(child.try_wait(), Ok(None))
-            {
-                shell_child = None;
-                control = None;
-                server.launch_config.media_keys = false;
-                server.media_keys.clear();
-                server.overview_requested = false;
+            if let Some(socket) = listener.socket_name() {
+                shell_restart.tick(
+                    &mut shell_child,
+                    &mut server,
+                    control.as_ref(),
+                    socket,
+                    true,
+                    false,
+                );
             }
             if let Some(control) = control.as_mut() {
                 control.pump(&mut server);

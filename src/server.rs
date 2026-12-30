@@ -29,6 +29,10 @@ pub struct Server {
     pub(crate) activation: smithay::wayland::xdg_activation::XdgActivationState,
     pub(crate) activation_serial: Option<smithay::utils::Serial>,
     pub(crate) logout_pending: bool,
+    pub(crate) locker_available: bool,
+    pub(crate) lock_requested: bool,
+    pub(crate) lock_starting: bool,
+    pub(crate) lock_notice: Option<&'static str>,
     pub(crate) launch_focus: Option<crate::activation::LaunchFocus>,
     pub(crate) pending_activation: Option<crate::activation::PendingActivation>,
     pub(crate) compositor: CompositorState,
@@ -38,6 +42,7 @@ pub struct Server {
     pub(crate) seats: SeatState<Self>,
     pub(crate) data: DataDeviceState,
     pub(crate) primary: PrimarySelectionState,
+    pub(crate) selection_gate: crate::selection::SelectionGate,
     pub(crate) data_drag: Option<crate::selection::DataDrag>,
     pub(crate) idle: crate::idle::IdleState,
     pub(crate) lock: crate::session_lock::LockState,
@@ -52,6 +57,7 @@ pub struct Server {
     pub(crate) dmabuf: DmabufState,
     pub(crate) imports: Vec<(Dmabuf, ImportNotifier)>,
     pub(crate) drag: Option<crate::input::Drag>,
+    pub(crate) snap_preview: Option<crate::window_state::Placement>,
     pub(crate) windows: Vec<crate::window_state::ManagedWindow>,
     pub(crate) intercepted: std::collections::BTreeSet<u32>,
     pub(crate) input_authority: Option<crate::popup::InputAuthority>,
@@ -144,6 +150,10 @@ impl Server {
             pending_activation: None,
             launch_focus: None,
             logout_pending: false,
+            locker_available: false,
+            lock_requested: false,
+            lock_starting: false,
+            lock_notice: None,
             dh,
             compositor,
             xdg,
@@ -153,6 +163,7 @@ impl Server {
             data,
             primary,
             data_drag: None,
+            selection_gate: Default::default(),
             capture: Default::default(),
             lock: Default::default(),
             idle: Default::default(),
@@ -166,6 +177,7 @@ impl Server {
             dmabuf: DmabufState::new(),
             imports: Vec::new(),
             drag: None,
+            snap_preview: None,
             windows: Vec::new(),
             intercepted: Default::default(),
             input_authority: None,
@@ -311,6 +323,7 @@ impl Server {
     }
     pub(crate) fn refresh(&mut self) {
         self.refresh_data_drag();
+        self.refresh_selections();
         self.space.refresh();
         // A disconnected client may never commit a null buffer or send a
         // graceful role destroy. Use the same terminal removal path.

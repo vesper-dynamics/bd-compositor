@@ -13,6 +13,10 @@ pub(crate) enum Placement {
     Fullscreen,
     Left,
     Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 pub(crate) struct ManagedWindow {
@@ -106,17 +110,7 @@ impl Server {
             Placement::Floating => entry.floating,
             Placement::Fullscreen => output,
             Placement::Maximized => work,
-            Placement::Left | Placement::Right => {
-                let half = (work.size.w / 2).max(1);
-                if next == Placement::Left {
-                    Rectangle::new(work.loc, (half, work.size.h).into())
-                } else {
-                    Rectangle::new(
-                        (work.loc.x + half, work.loc.y).into(),
-                        ((work.size.w - half).max(1), work.size.h).into(),
-                    )
-                }
-            }
+            _ => crate::snap::rectangle(next, work).unwrap_or(work),
         };
         self.apply_window_rect(window, next, rect, false);
     }
@@ -184,6 +178,26 @@ impl Server {
                         }
                         Placement::Right => {
                             for flag in [State::TiledRight, State::TiledTop, State::TiledBottom] {
+                                state.states.set(flag);
+                            }
+                        }
+                        Placement::TopLeft => {
+                            for flag in [State::TiledLeft, State::TiledTop] {
+                                state.states.set(flag);
+                            }
+                        }
+                        Placement::TopRight => {
+                            for flag in [State::TiledRight, State::TiledTop] {
+                                state.states.set(flag);
+                            }
+                        }
+                        Placement::BottomLeft => {
+                            for flag in [State::TiledLeft, State::TiledBottom] {
+                                state.states.set(flag);
+                            }
+                        }
+                        Placement::BottomRight => {
+                            for flag in [State::TiledRight, State::TiledBottom] {
                                 state.states.set(flag);
                             }
                         }

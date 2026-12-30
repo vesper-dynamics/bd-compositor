@@ -27,11 +27,13 @@ use smithay::{
 
 type DragStart = (Window, Point<f64, Logical>, Rectangle<i32, Logical>);
 
+#[derive(Clone)]
 pub(crate) enum Drag {
     Move {
         window: Window,
         start: Point<f64, Logical>,
         origin: Point<i32, Logical>,
+        restore_from: Option<Rectangle<i32, Logical>>,
     },
     Resize {
         window: Window,
@@ -149,6 +151,7 @@ impl Server {
         surface: &ToplevelSurface,
         seat: &smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
         serial: Serial,
+        moving: bool,
     ) -> Option<DragStart> {
         if self.lock.active()
             || self.data_drag.is_some()
@@ -170,7 +173,9 @@ impl Server {
             return None;
         }
         let window = self.window_for(&root)?;
-        if self.placement(&window) != Some(Placement::Floating)
+        let placement = self.placement(&window)?;
+        if placement == Placement::Fullscreen
+            || (!moving && placement != Placement::Floating)
             || self.tiled_rect(&window).is_some()
         {
             return None;
@@ -181,8 +186,13 @@ impl Server {
     pub(crate) fn valid_x11_drag(
         &self,
         surface: &smithay::xwayland::X11Surface,
+        moving: bool,
     ) -> Option<DragStart> {
-        if self.data_drag.is_some() || self.popup_grab.is_some() || surface.is_override_redirect() {
+        if self.lock.active()
+            || self.data_drag.is_some()
+            || self.popup_grab.is_some()
+            || surface.is_override_redirect()
+        {
             return None;
         }
         let pointer = self.seat.get_pointer()?;
@@ -196,7 +206,9 @@ impl Server {
             return None;
         }
         let window = self.window_for(&root)?;
-        if self.placement(&window) != Some(Placement::Floating)
+        let placement = self.placement(&window)?;
+        if placement == Placement::Fullscreen
+            || (!moving && placement != Placement::Floating)
             || self.tiled_rect(&window).is_some()
         {
             return None;
@@ -204,12 +216,43 @@ impl Server {
         let rect = self.space.element_geometry(&window)?;
         Some((window, start.location, rect))
     }
+    pub(crate) fn start_move(
+        &mut self,
+        window: Window,
+        start: Point<f64, Logical>,
+        rect: Rectangle<i32, Logical>,
+    ) {
+        self.snap_preview = None;
+        let restore_from = (self.placement(&window) != Some(Placement::Floating)).then_some(rect);
+        self.drag = Some(Drag::Move {
+            window,
+            start,
+            origin: rect.loc,
+            restore_from,
+        });
+    }
     pub(crate) fn finish_drag(&mut self) {
+        self.snap_preview = None;
         if let Some(Drag::Resize { window, .. }) = self.drag.take()
             && let Some(top) = window.toplevel()
         {
             top.with_pending_state(|state| { state.states.unset(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::Resizing); });
             top.send_pending_configure();
+        }
+    }
+    fn complete_drag(&mut self) {
+        let snap = self.snap_preview;
+        let window = match self.drag.as_ref() {
+            Some(Drag::Move { window, .. }) => Some(window.clone()),
+            _ => None,
+        };
+        self.finish_drag();
+        if let (Some(next), Some(window)) = (snap, window)
+            && !self.lock.active()
+            && window.alive()
+            && self.placement(&window) == Some(Placement::Floating)
+        {
+            self.place(&window, next);
         }
     }
     pub(crate) fn hit(&self, location: Point<f64, Logical>) -> Option<Hit> {
@@ -272,23 +315,43 @@ impl Server {
             return;
         };
         let pointer = self.seat.get_pointer().expect("registered nested pointer");
-        if let Some(drag) = &self.drag {
+        if let Some(drag) = self.drag.clone() {
             if pointer.is_grabbed() && drag.window().alive() {
-                if let Some(entry) = self
-                    .windows
-                    .iter_mut()
-                    .find(|entry| &entry.window == drag.window())
-                {
-                    entry.restoring_floating = false;
-                }
                 match drag {
                     Drag::Move {
                         window,
                         start,
                         origin,
+                        restore_from,
                     } => {
                         let zone = layer_map_for_output(&self.output).non_exclusive_zone();
-                        let target = *origin + (location - *start).to_i32_round();
+                        let mut target = origin + (location - start).to_i32_round();
+                        if let Some(old) = restore_from {
+                            let delta = location - start;
+                            if delta.x.abs() < 4. && delta.y.abs() < 4. {
+                                return;
+                            }
+                            let Some(entry) = self.windows.iter_mut().find(|e| e.window == window)
+                            else {
+                                return;
+                            };
+                            let w = entry.floating.size.w.max(1);
+                            let anchor = ((start.x - f64::from(old.loc.x))
+                                / f64::from(old.size.w.max(1)))
+                            .clamp(0., 1.);
+                            let x = location.x - anchor * f64::from(w);
+                            let y = location.y - (start.y - f64::from(old.loc.y)).clamp(0., 32.);
+                            target = (x.round() as i32, y.round() as i32).into();
+                            entry.floating.loc = target;
+                            entry.restoring_floating = true;
+                            self.place(&window, Placement::Floating);
+                            self.drag = Some(Drag::Move {
+                                window: window.clone(),
+                                start: location,
+                                origin: target,
+                                restore_from: None,
+                            });
+                        }
                         let at = (
                             target
                                 .x
@@ -298,11 +361,28 @@ impl Server {
                                 .clamp(zone.loc.y, zone.loc.y + zone.size.h.max(1) - 1),
                         );
                         self.space.map_element(window.clone(), at, true);
+                        let floating_size = if let Some(entry) =
+                            self.windows.iter_mut().find(|e| e.window == window)
+                        {
+                            entry.floating.loc = at.into();
+                            entry.floating.size
+                        } else {
+                            window.geometry().size
+                        };
                         if let Some(x11) = window.x11_surface() {
-                            let rect =
-                                smithay::utils::Rectangle::new(at.into(), x11.geometry().size);
+                            let rect = Rectangle::new(
+                                at.into(),
+                                if floating_size.w > 0 && floating_size.h > 0 {
+                                    floating_size
+                                } else {
+                                    x11.geometry().size
+                                },
+                            );
                             let _ = x11.configure(rect);
                         }
+                        self.snap_preview = self
+                            .logical_output_geometry()
+                            .and_then(|out| crate::snap::target(location, out));
                     }
                     Drag::Resize {
                         window,
@@ -310,6 +390,9 @@ impl Server {
                         rect,
                         edges,
                     } => {
+                        if let Some(entry) = self.windows.iter_mut().find(|e| e.window == window) {
+                            entry.restoring_floating = false;
+                        }
                         if let Some(top) = window.toplevel() {
                             let (min, max) = with_states(top.wl_surface(), |states| {
                                 let mut cached = states.cached_state.get::<SurfaceCachedState>();
@@ -317,9 +400,9 @@ impl Server {
                                 (current.min_size, current.max_size)
                             });
                             let target = resize_rect(
-                                *rect,
-                                (location - *start).to_i32_round(),
-                                *edges,
+                                rect,
+                                (location - start).to_i32_round(),
+                                edges,
                                 min,
                                 max,
                             );
@@ -328,9 +411,9 @@ impl Server {
                             top.send_pending_configure();
                         } else if let Some(x11) = window.x11_surface() {
                             let target = resize_rect(
-                                *rect,
-                                (location - *start).to_i32_round(),
-                                *edges,
+                                rect,
+                                (location - start).to_i32_round(),
+                                edges,
                                 x11.min_size().unwrap_or((1, 1).into()),
                                 x11.max_size().unwrap_or_default(),
                             );
@@ -433,7 +516,11 @@ impl Server {
         );
         pointer.frame(self);
         if !pointer.is_grabbed() {
-            self.finish_drag();
+            if state == ButtonState::Released {
+                self.complete_drag();
+            } else {
+                self.finish_drag();
+            }
         }
     }
     pub(crate) fn input<B: InputBackend>(
