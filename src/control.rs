@@ -38,6 +38,8 @@ enum Action {
     Minimize { id: String },
     Close { id: String },
     ShowDesktop,
+    Logout,
+    CancelLogout,
     Workspace { index: usize },
 }
 #[derive(Serialize)]
@@ -78,6 +80,8 @@ struct OutputInfo {
 #[derive(Serialize)]
 struct Response {
     ok: bool,
+    native_session: bool,
+    logout_pending: bool,
     workspace: usize,
     windows: Vec<WindowState>,
     tiling: [bool; 4],
@@ -101,6 +105,8 @@ impl Response {
     fn error(message: &'static str) -> Self {
         Self {
             ok: false,
+            native_session: false,
+            logout_pending: false,
             workspace: 0,
             windows: vec![],
             tiling: [false; 4],
@@ -178,6 +184,17 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         }
         Action::Workspace { index } if index < 4 => server.switch_workspace(index),
         Action::Workspace { .. } => return Response::error("unknown workspace"),
+        Action::Logout => {
+            if !server.request_logout() {
+                return Response::error("logout unavailable");
+            }
+        }
+        Action::CancelLogout => {
+            if !server.native_session() {
+                return Response::error("logout unavailable");
+            }
+            server.logout_pending = false;
+        }
         Action::ShowDesktop => {
             server.launch_focus = None;
             server.toggle_show_desktop();
@@ -326,6 +343,8 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
     });
     Response {
         ok: true,
+        native_session: server.native_session(),
+        logout_pending: server.logout_pending && !server.logout_ready(),
         workspace: server.workspace,
         windows,
         tiling: server.workspace_layout.map(|p| p.enabled()),
@@ -655,4 +674,23 @@ fn workspace_tiling_and_overview_poll_are_authorized_and_one_shot() {
         )
         .toggle_overview
     );
+}
+
+#[test]
+fn session_logout_requires_native_and_can_be_cancelled() {
+    let (_display, mut server) = Server::new(640, 480).unwrap();
+    let req =
+        |kind: &str| format!(r#"{{"version":1,"token":"fixture","action":{{"kind":"{kind}"}}}}"#);
+    assert!(!request(&mut server, "fixture", req("logout").as_bytes()).ok);
+    assert!(!server.logout_ready());
+    #[cfg(feature = "drm")]
+    {
+        // Synthetic server flag only: no DRM, logind, actual session or exit.
+        server.native = true;
+        let result = request(&mut server, "fixture", req("logout").as_bytes());
+        assert!(result.ok && result.native_session);
+        assert!(server.logout_ready());
+        assert!(request(&mut server, "fixture", req("cancel_logout").as_bytes()).ok);
+        assert!(!server.logout_ready());
+    }
 }

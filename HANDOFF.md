@@ -151,3 +151,15 @@ it. Ordinary background clients have no grant. This is separate from the
 standard XDG activation authorization path. Strict native checks passed;
 private Split smoke opened actual Ember through Super+Enter while Settings
 was active and a synthetic PTY read the typed text without a pointer click.
+
+## Guarded managed login and graceful session exit
+The separate experimental Wayland session entry can only acquire native
+DRM in the actual active local seat0 logind Wayland session, verified via
+loginctl self, user, session type, VT and foreground seat. Existing active
+desktop or SSH environment remains refused. A native-only private Logout
+request tells mapped normal windows to close; the compositor waits until
+they have closed and permits cancellation. No host login or power was
+exercised. The installed KDE authentication agent, if available, is
+explicitly scoped to the new native session as a transitional provider.
+Secure locker activation remains disabled until presentation/selection
+revocation and real authentication are validated.

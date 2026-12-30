@@ -69,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().is_some_and(|arg| arg == "--drm") {
         if args.get(1).is_some_and(|arg| arg == "--help") {
             println!(
-                "bd-compositor --drm [--device /dev/dri/cardN] [--connector DP-1] [--output-id ID (instead of device/connector)] [--mode WIDTHxHEIGHT@HZ] [--vrr on] [--xwayland on] [--shortcuts PATH] [--input-profile PATH] [same explicit launch options as --nested] [--screencopy on]\nExperimental, single-output; run only from a separate active text VT."
+                "bd-compositor --drm [--device /dev/dri/cardN] [--connector DP-1] [--output-id ID (instead of device/connector)] [--mode WIDTHxHEIGHT@HZ] [--vrr on] [--managed-session on] [--polkit-agent on] [--xwayland on] [--shortcuts PATH] [--input-profile PATH] [same explicit launch options as --nested] [--screencopy on]\nExperimental single-output; separate active text VT or verified display-manager Wayland session."
             );
             return Ok(());
         }

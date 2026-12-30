@@ -39,6 +39,8 @@ pub struct Config {
     launch: LaunchConfig,
     mode: Option<modes::RequestedMode>,
     vrr: bool,
+    managed_session: bool,
+    polkit_agent: bool,
 }
 impl Config {
     /// Parse native options and literal program arguments without opening devices.
@@ -65,7 +67,14 @@ impl Config {
                     config.mode = Some(modes::RequestedMode::parse(&pair[1])?)
                 }
                 "--vrr" if pair[1] == "on" && !config.vrr => config.vrr = true,
-                "--device" | "--connector" | "--output-id" | "--mode" | "--vrr" => {
+                "--managed-session" if pair[1] == "on" && !config.managed_session => {
+                    config.managed_session = true
+                }
+                "--polkit-agent" if pair[1] == "on" && !config.polkit_agent => {
+                    config.polkit_agent = true
+                }
+                "--device" | "--connector" | "--output-id" | "--mode" | "--vrr"
+                | "--managed-session" | "--polkit-agent" => {
                     return Err("duplicate or empty native output option".into());
                 }
                 _ => launch.extend_from_slice(pair),
@@ -89,7 +98,7 @@ impl Config {
 /// Run the experimental DRM backend. Requires an active text VT and libseat.
 /// No display manager, system configuration, or host desktop is modified.
 pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
-    guard::validate()?;
+    guard::validate(config.managed_session)?;
     if let Some(id) = &config.output_id {
         let inventory = crate::output_topology::Inventory::discover()?;
         let output = inventory
@@ -153,6 +162,7 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let mut shell_child = None;
+    let mut polkit_child: Option<std::process::Child> = None;
     let frame_interval = Duration::from_secs_f64(1000.0 / f64::from(mode.refresh.max(1)));
     let mut runtime = Runtime {
         server,
@@ -283,6 +293,26 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 runtime.server.x11.display.as_deref(),
             )?;
         }
+        // Transitional trusted provider, scoped to this native logind session.
+        // Never start an agent in nested or test mode, and never pass shell credentials.
+        if config.polkit_agent
+            && std::path::Path::new("/usr/lib/polkit-kde-authentication-agent-1").is_file()
+        {
+            match std::process::Command::new("/usr/lib/polkit-kde-authentication-agent-1")
+                .env("WAYLAND_DISPLAY", socket)
+                .env("QT_QPA_PLATFORM", "wayland")
+                .env("XDG_SESSION_TYPE", "wayland")
+                .env_remove("DISPLAY")
+                .env_remove("WAYLAND_SOCKET")
+                .env_remove("BD_CONTROL_SOCKET")
+                .env_remove("BD_CONTROL_TOKEN")
+                .env_remove("BD_PRIVATE_BUS")
+                .spawn()
+            {
+                Ok(child) => polkit_child = Some(child),
+                Err(e) => eprintln!("System authorization agent unavailable: {e}"),
+            }
+        }
         while !runtime.stop && !runtime.server.native_exit && !interrupted.load(Ordering::Relaxed) {
             event_loop.dispatch(Duration::from_millis(4), &mut runtime)?;
             if runtime.stop || runtime.server.native_exit || interrupted.load(Ordering::Relaxed) {
@@ -300,6 +330,10 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             display.dispatch_clients(&mut runtime.server)?;
             crate::xwayland::dispatch(&mut xevents, &mut runtime.server)?;
             runtime.server.refresh();
+            if runtime.server.logout_ready() {
+                runtime.server.native_exit = true;
+                break;
+            }
             children.reap();
             if let Some(child) = shell_child.as_mut()
                 && !matches!(child.try_wait(), Ok(None))
@@ -345,6 +379,10 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }
         Ok(())
     })();
+    if let Some(mut child) = polkit_child {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
     if let Some(mut child) = shell_child {
         let _ = child.kill();
         let _ = child.wait();

@@ -28,6 +28,7 @@ pub struct Server {
     pub(crate) pointer_extensions: crate::pointer_extensions::PointerExtensions,
     pub(crate) activation: smithay::wayland::xdg_activation::XdgActivationState,
     pub(crate) activation_serial: Option<smithay::utils::Serial>,
+    pub(crate) logout_pending: bool,
     pub(crate) launch_focus: Option<crate::activation::LaunchFocus>,
     pub(crate) pending_activation: Option<crate::activation::PendingActivation>,
     pub(crate) compositor: CompositorState,
@@ -142,6 +143,7 @@ impl Server {
             activation_serial: None,
             pending_activation: None,
             launch_focus: None,
+            logout_pending: false,
             dh,
             compositor,
             xdg,
@@ -278,6 +280,35 @@ impl Server {
         }
     }
 
+    pub(crate) fn native_session(&self) -> bool {
+        #[cfg(feature = "drm")]
+        {
+            self.native
+        }
+        #[cfg(not(feature = "drm"))]
+        {
+            false
+        }
+    }
+    pub(crate) fn request_logout(&mut self) -> bool {
+        if !self.native_session() || self.lock.active() {
+            return false;
+        }
+        self.logout_pending = true;
+        self.pending_launch = None;
+        self.launch_focus = None;
+        for entry in &self.windows {
+            if entry.handle.is_some() {
+                self.close_window(&entry.window);
+            }
+        }
+        true
+    }
+    pub(crate) fn logout_ready(&self) -> bool {
+        self.logout_pending
+            && !self.lock.active()
+            && !self.windows.iter().any(|entry| entry.handle.is_some())
+    }
     pub(crate) fn refresh(&mut self) {
         self.refresh_data_drag();
         self.space.refresh();
