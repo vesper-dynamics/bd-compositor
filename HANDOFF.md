@@ -138,3 +138,6 @@ change, physical DRM scaling, or asynchronous tearing mode is claimed.
 without opening physical hardware. The combined build and tests passed;
 private XWayland and fractional-scale protocol tests also passed. Real VT,
 physical output, suspend/resume and session security are separate gates.
+
+## 2026-12-30 · Shell transient dismissal
+An actual pointer press outside the named cooperating shell's mapped popovers and anchor layers closes those exact transient layers through the existing layer-shell closed event. The original click still reaches its target; unrelated layers, session lock and active grabs are excluded. No new socket action, permission or protocol dependency. Strict lint, all 49 unit and four CLI tests (one existing lock probe ignored), and the private Split smoke passed.

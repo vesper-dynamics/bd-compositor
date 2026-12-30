@@ -100,6 +100,27 @@ pub(crate) struct Hit {
     keyboard: Option<WlSurface>,
     pub(crate) window: Option<smithay::desktop::Window>,
 }
+/// Only explicitly named, transient shell layers participate. Layer namespaces
+/// are presentation hints, never a privilege or authentication credential.
+fn shell_popover(namespace: &str) -> bool {
+    matches!(
+        namespace,
+        "org.babydragon.status"
+            | "org.babydragon.calendar"
+            | "org.babydragon.notifications"
+            | "org.babydragon.launcher"
+            | "org.babydragon.tray"
+            | "org.babydragon.task-menu"
+            | "org.babydragon.activity-pill"
+            | "org.babydragon.overview"
+    )
+}
+fn shell_anchor(namespace: &str) -> bool {
+    matches!(
+        namespace,
+        "org.babydragon.panel" | "org.babydragon.information"
+    )
+}
 impl Server {
     fn layer_hit(&self, location: Point<f64, Logical>, layers: &[Layer]) -> Option<Hit> {
         let map = layer_map_for_output(&self.output);
@@ -335,6 +356,43 @@ impl Server {
         pointer.frame(self);
         self.refresh_pointer_extensions();
     }
+    /// Dismiss an already mapped transient shell layer when a deliberate
+    /// pointer press lands outside it and its anchor surfaces. Use the actual
+    /// input hit, not a bounding box (transparent gaps are ordinary desktop).
+    /// The clicked target still receives its original button event.
+    fn dismiss_shell_popovers(&self, hit: Option<&Hit>) {
+        if self.lock.active()
+            || self.popup_grab.is_some()
+            || self.data_drag.is_some()
+            || self.drag.is_some()
+        {
+            return;
+        }
+        let root = hit.map(|h| self.root_surface(&h.surface));
+        let map = layer_map_for_output(&self.output);
+        if map.layers().any(|layer| {
+            root.as_ref() == Some(layer.wl_surface())
+                && (shell_anchor(layer.namespace()) || shell_popover(layer.namespace()))
+        }) {
+            return;
+        }
+        // Close exact mapped layers, not a delayed shell-wide flag that
+        // could accidentally close a subsequently opened popover.
+        for layer in map
+            .layers()
+            .filter(|layer| shell_popover(layer.namespace()))
+        {
+            if smithay::backend::renderer::utils::with_renderer_surface_state(
+                layer.wl_surface(),
+                |state| state.buffer().is_some(),
+            )
+            .unwrap_or(false)
+            {
+                layer.layer_surface().send_close();
+            }
+        }
+    }
+
     pub(crate) fn button(&mut self, button: u32, state: ButtonState, time: u32) {
         if state == ButtonState::Pressed {
             self.lock_buttons.insert(button);
@@ -344,20 +402,21 @@ impl Server {
 
         let pointer = self.seat.get_pointer().expect("registered nested pointer");
         let serial = SERIAL_COUNTER.next_serial();
-        if state == ButtonState::Pressed
-            && !pointer.is_grabbed()
-            && let Some(hit) = self.hit(pointer.current_location())
-        {
-            if let Some(window) = hit.window {
-                self.focus_window(&window);
-            } else if let Some(focus) = hit.keyboard
-                && (!self.exclusive_focus_active()
-                    || self.exclusive_layer_focus.as_ref() == Some(&focus))
-            {
-                self.seat
-                    .get_keyboard()
-                    .expect("registered nested keyboard")
-                    .set_focus(self, Some(focus.into()), serial);
+        if state == ButtonState::Pressed && !pointer.is_grabbed() {
+            let hit = self.hit(pointer.current_location());
+            self.dismiss_shell_popovers(hit.as_ref());
+            if let Some(hit) = hit {
+                if let Some(window) = hit.window {
+                    self.focus_window(&window);
+                } else if let Some(focus) = hit.keyboard
+                    && (!self.exclusive_focus_active()
+                        || self.exclusive_layer_focus.as_ref() == Some(&focus))
+                {
+                    self.seat
+                        .get_keyboard()
+                        .expect("registered nested keyboard")
+                        .set_focus(self, Some(focus.into()), serial);
+                }
             }
         }
         if !self.lock.active() && state == ButtonState::Pressed {
