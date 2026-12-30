@@ -35,6 +35,8 @@ enum Action {
     MoveWindow { id: String, workspace: usize },
     Activate { id: String },
     Minimize { id: String },
+    Close { id: String },
+    ShowDesktop,
     Workspace { index: usize },
 }
 #[derive(Serialize)]
@@ -66,6 +68,13 @@ impl From<smithay::utils::Rectangle<i32, smithay::utils::Logical>> for Geometry 
     }
 }
 #[derive(Serialize)]
+struct OutputInfo {
+    name: String,
+    width: i32,
+    height: i32,
+    primary: bool,
+}
+#[derive(Serialize)]
 struct Response {
     ok: bool,
     workspace: usize,
@@ -73,8 +82,12 @@ struct Response {
     tiling: [bool; 4],
     toggle_overview: bool,
     exclusive_layer_focused: bool,
+    show_desktop_active: bool,
+    fullscreen_active: bool,
+    pointer_on_panel: bool,
     output_width: i32,
     output_height: i32,
+    outputs: Vec<OutputInfo>,
     work_height: i32,
     work_area: Option<Geometry>,
     mapped_layers: usize,
@@ -92,8 +105,12 @@ impl Response {
             tiling: [false; 4],
             toggle_overview: false,
             exclusive_layer_focused: false,
+            show_desktop_active: false,
+            fullscreen_active: false,
+            pointer_on_panel: false,
             output_width: 0,
             output_height: 0,
+            outputs: vec![],
             work_height: 0,
             work_area: None,
             mapped_layers: 0,
@@ -160,6 +177,24 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         }
         Action::Workspace { index } if index < 4 => server.switch_workspace(index),
         Action::Workspace { .. } => return Response::error("unknown workspace"),
+        Action::ShowDesktop => server.toggle_show_desktop(),
+        Action::Close { id } => {
+            let Some(window) = server
+                .windows
+                .iter()
+                .find(|entry| {
+                    entry.window.alive()
+                        && entry
+                            .handle
+                            .as_ref()
+                            .is_some_and(|handle| handle.identifier() == id)
+                })
+                .map(|entry| entry.window.clone())
+            else {
+                return Response::error("unknown window");
+            };
+            server.close_window(&window);
+        }
         Action::Activate { id } | Action::Minimize { id } => {
             let Some((window, workspace)) = server
                 .windows
@@ -259,6 +294,26 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
             }
         }
     }
+    let outputs = if output_width > 0 && output_height > 0 {
+        vec![OutputInfo {
+            name: server.output.name(),
+            width: output_width,
+            height: output_height,
+            primary: true,
+        }]
+    } else {
+        vec![]
+    };
+    let pointer_on_panel = server.seat.get_pointer().is_some_and(|pointer| {
+        let loc = pointer.current_location();
+        panel_rects.iter().any(|r: &Geometry| {
+            let pad = if r.height <= 6 { 4.0 } else { 0.0 };
+            loc.x >= f64::from(r.x)
+                && loc.x < f64::from(r.x + r.width)
+                && loc.y >= f64::from(r.y) - pad
+                && loc.y <= f64::from(r.y + r.height) + pad
+        })
+    });
     Response {
         ok: true,
         workspace: server.workspace,
@@ -266,8 +321,12 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         tiling: server.workspace_layout.map(|p| p.enabled()),
         toggle_overview,
         exclusive_layer_focused: server.exclusive_layer_is_focused(),
+        show_desktop_active: server.show_desktop_active(),
+        fullscreen_active: server.fullscreen_window().is_some(),
+        pointer_on_panel,
         output_width,
         output_height,
+        outputs,
         work_height: work_area.size.h,
         work_area: Some(work_area.into()),
         mapped_layers,
@@ -457,6 +516,24 @@ pub(crate) fn verify_mapped_window_control(server: &mut Server, window: &smithay
     assert!(request(server, "fixture", &action("activate", "fixture")).ok);
     assert_eq!(server.space.element_geometry(window), Some(before));
     assert_eq!(server.focused_window().as_ref(), Some(window));
+    // Show Desktop minimizes the active window and restores it on a second toggle.
+    let show = serde_json::to_vec(
+        &serde_json::json!({"version":1,"token":"fixture","action":{"kind":"show_desktop"}}),
+    )
+    .unwrap();
+    let hidden = request(server, "fixture", &show);
+    assert!(hidden.ok && hidden.show_desktop_active);
+    assert!(server.space.element_geometry(window).is_none());
+    let restored = request(server, "fixture", &show);
+    assert!(restored.ok && !restored.show_desktop_active);
+    assert_eq!(server.space.element_geometry(window), Some(before));
+    // Close rejects unknown IDs and accepts the mapped window ID.
+    let bad_close = serde_json::to_vec(
+        &serde_json::json!({"version":1,"token":"fixture","action":{"kind":"close","id":"missing"}}),
+    )
+    .unwrap();
+    assert!(!request(server, "fixture", &bad_close).ok);
+    assert!(request(server, "fixture", &action("close", "fixture")).ok);
 }
 
 #[test]

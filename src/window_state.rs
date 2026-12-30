@@ -278,6 +278,7 @@ impl Server {
         if self.space.element_location(window).is_none() {
             return;
         }
+        self.show_desktop_saved[self.workspace].clear();
         self.workspace_focus[self.workspace] = Some(window.clone());
         self.space.raise_element(window, true);
         self.raise_xwindow(window);
@@ -316,6 +317,68 @@ impl Server {
                 && let Some(keyboard) = self.seat.get_keyboard()
             {
                 keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
+            }
+        }
+    }
+    pub(crate) fn close_window(&self, window: &Window) {
+        if let Some(top) = window.toplevel() {
+            top.send_close();
+        } else if let Some(x11) = window.x11_surface() {
+            let _ = x11.close();
+        }
+    }
+    pub(crate) fn show_desktop_active(&self) -> bool {
+        let any_visible = self.windows.iter().any(|entry| {
+            entry.window.alive()
+                && entry.handle.is_some()
+                && entry.workspace == self.workspace
+                && !entry.minimized
+        });
+        !any_visible && !self.show_desktop_saved[self.workspace].is_empty()
+    }
+    pub(crate) fn toggle_show_desktop(&mut self) {
+        let ws = self.workspace;
+        let visible: Vec<(String, Window)> = self
+            .windows
+            .iter()
+            .filter_map(|entry| {
+                let handle = entry.handle.as_ref()?;
+                if entry.window.alive() && entry.workspace == ws && !entry.minimized {
+                    Some((handle.identifier(), entry.window.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if !visible.is_empty() {
+            let ids: Vec<String> = visible.iter().map(|(id, _)| id.clone()).collect();
+            for (_, window) in visible {
+                self.minimize(&window);
+            }
+            self.show_desktop_saved[ws] = ids;
+        } else {
+            let saved = std::mem::take(&mut self.show_desktop_saved[ws]);
+            let mut restored = Vec::new();
+            for id in saved {
+                if let Some(window) = self
+                    .windows
+                    .iter()
+                    .find(|entry| {
+                        entry.window.alive()
+                            && entry.workspace == ws
+                            && entry.minimized
+                            && entry
+                                .handle
+                                .as_ref()
+                                .is_some_and(|handle| handle.identifier() == id)
+                    })
+                    .map(|entry| entry.window.clone())
+                {
+                    restored.push(window);
+                }
+            }
+            for window in restored {
+                self.focus_window(&window);
             }
         }
     }

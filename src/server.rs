@@ -64,6 +64,7 @@ pub struct Server {
     pub(crate) overview_requested: bool,
     pub(crate) exclusive_layer_focus: Option<WlSurface>,
     pub(crate) workspace_focus: [Option<Window>; 4],
+    pub(crate) show_desktop_saved: [Vec<String>; 4],
     #[cfg(feature = "drm")]
     pub(crate) native: bool,
     #[cfg(feature = "drm")]
@@ -177,6 +178,7 @@ impl Server {
             overview_requested: false,
             exclusive_layer_focus: None,
             workspace_focus: Default::default(),
+            show_desktop_saved: Default::default(),
             #[cfg(feature = "drm")]
             native: false,
             #[cfg(feature = "drm")]
