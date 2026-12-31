@@ -193,6 +193,8 @@ fn announces_globals_and_configures_toplevel_and_panel() {
     server.insert_client(a).unwrap();
     let (exercise_tx, exercise_rx) = std::sync::mpsc::channel();
     let (result_tx, result_rx) = std::sync::mpsc::channel();
+    let (fullscreen_tx, fullscreen_rx) = std::sync::mpsc::channel();
+    let (revealed_tx, revealed_rx) = std::sync::mpsc::channel();
     let child = std::thread::spawn(move || {
         let connection = Connection::from_socket(b).unwrap();
         let mut queue = connection.new_event_queue::<Client>();
@@ -277,7 +279,7 @@ fn announces_globals_and_configures_toplevel_and_panel() {
             &panel,
             None,
             zwlr_layer_shell_v1::Layer::Top,
-            "bd-fixture".into(),
+            "org.babydragon.information".into(),
             &qh,
             (),
         );
@@ -291,6 +293,11 @@ fn announces_globals_and_configures_toplevel_and_panel() {
         panel.commit();
         queue.roundtrip(&mut state).unwrap();
         assert_eq!(state.layer_configured, Some((1280, 44)));
+        let panel_buffer =
+            pool.create_buffer(0, 1280, 44, 1280 * 4, wl_shm::Format::Argb8888, &qh, ());
+        panel.attach(Some(&panel_buffer), 0, 0);
+        panel.commit();
+        queue.roundtrip(&mut state).unwrap();
         top.set_maximized();
         queue.roundtrip(&mut state).unwrap();
         let (w, h, flags) = state.top_configured.clone().unwrap();
@@ -302,6 +309,8 @@ fn announces_globals_and_configures_toplevel_and_panel() {
         assert_eq!((w, h), (1280, 800));
         assert!(flags.contains(&(xdg_toplevel::State::Fullscreen as u32)));
         assert!(!flags.contains(&(xdg_toplevel::State::Maximized as u32)));
+        fullscreen_tx.send(()).unwrap();
+        revealed_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         top.unset_fullscreen();
         queue.roundtrip(&mut state).unwrap();
         let (w, h, flags) = state.top_configured.clone().unwrap();
@@ -349,6 +358,7 @@ fn announces_globals_and_configures_toplevel_and_panel() {
         position.destroy();
         layer.destroy();
         panel.destroy();
+        panel_buffer.destroy();
         base.attach(None, 0, 0);
         base.commit();
         queue.roundtrip(&mut state).unwrap();
@@ -389,6 +399,48 @@ fn announces_globals_and_configures_toplevel_and_panel() {
                 window.toplevel().map(|top| top.wl_surface().clone()),
             );
             result_tx.send(u32::from(serial)).unwrap();
+        }
+        if fullscreen_rx.try_recv().is_ok() {
+            use crate::scene_layout::{SceneRoot, roots};
+            use smithay::desktop::layer_map_for_output;
+            assert!(server.fullscreen_window().is_some());
+            let before = layer_map_for_output(&server.output).non_exclusive_zone();
+            let shell_layer_visible = |server: &Server| {
+                roots(server).iter().any(|root|
+                matches!(&root.root, SceneRoot::Layer(layer) if layer.namespace() == "org.babydragon.information")
+            )
+            };
+            assert!(!shell_layer_visible(&server));
+            server.motion((80., 25.).into(), 10);
+            assert!(
+                !shell_layer_visible(&server),
+                "hover in hidden bar geometry must not reveal"
+            );
+            assert!(
+                server
+                    .hit((80., 25.).into())
+                    .is_some_and(|hit| hit.window.is_some())
+            );
+            server.motion((80., 1.).into(), 11);
+            assert!(shell_layer_visible(&server), "screen edge reveals the bar");
+            server.motion((80., 25.).into(), 12);
+            assert!(
+                shell_layer_visible(&server),
+                "bar remains visible while pointer enters"
+            );
+            assert!(
+                server
+                    .hit((80., 25.).into())
+                    .is_some_and(|hit| hit.window.is_none())
+            );
+            server.motion((80., 100.).into(), 13);
+            assert!(!shell_layer_visible(&server), "leaving the anchor hides it");
+            assert_eq!(
+                before,
+                layer_map_for_output(&server.output).non_exclusive_zone(),
+                "temporary overlay must not alter the reserved work area"
+            );
+            revealed_tx.send(()).unwrap();
         }
         server.refresh();
         display.flush_clients().unwrap();

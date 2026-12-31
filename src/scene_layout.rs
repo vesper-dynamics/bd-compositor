@@ -53,9 +53,12 @@ pub(crate) fn roots(server: &Server) -> Vec<PlacedRoot> {
     let fullscreen = server.fullscreen_window();
     let mut roots = Vec::new();
     if let Some(fullscreen) = &fullscreen {
-        if let Some(root) = PlacedRoot::window(server, fullscreen) {
-            roots.push(root);
-        }
+        roots.extend(
+            server
+                .fullscreen_scene_windows(fullscreen)
+                .iter()
+                .filter_map(|window| PlacedRoot::window(server, window)),
+        );
     } else {
         roots.extend(
             server
@@ -67,9 +70,9 @@ pub(crate) fn roots(server: &Server) -> Vec<PlacedRoot> {
     }
     let map = layer_map_for_output(&server.output);
     for layer in map.layers().rev() {
-        // Explicit fullscreen policy: only overlay layers (e.g. passive OSDs)
-        // remain above the fullscreen client; panels and wallpaper stay hidden.
-        if fullscreen.is_some() && layer.layer() != Layer::Overlay {
+        // Explicit fullscreen policy: hide normal panels, but edge-revealed
+        // shell anchors and their open popovers remain above the app.
+        if fullscreen.is_some() && !server.fullscreen_layer_visible(layer, &map) {
             continue;
         }
         if let Some(geometry) = map.layer_geometry(layer) {

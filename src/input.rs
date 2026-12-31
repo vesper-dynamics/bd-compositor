@@ -102,46 +102,31 @@ pub(crate) struct Hit {
     keyboard: Option<WlSurface>,
     pub(crate) window: Option<smithay::desktop::Window>,
 }
-/// Only explicitly named, transient shell layers participate. Layer namespaces
-/// are presentation hints, never a privilege or authentication credential.
-fn shell_popover(namespace: &str) -> bool {
-    matches!(
-        namespace,
-        "org.babydragon.status"
-            | "org.babydragon.calendar"
-            | "org.babydragon.notifications"
-            | "org.babydragon.launcher"
-            | "org.babydragon.tray"
-            | "org.babydragon.task-menu"
-            | "org.babydragon.activity-pill"
-            | "org.babydragon.overview"
-    )
-}
-fn shell_anchor(namespace: &str) -> bool {
-    matches!(
-        namespace,
-        "org.babydragon.panel" | "org.babydragon.information"
-    )
-}
+use crate::fullscreen::{shell_anchor, shell_popover};
 impl Server {
     fn layer_hit(&self, location: Point<f64, Logical>, layers: &[Layer]) -> Option<Hit> {
         let map = layer_map_for_output(&self.output);
         for &kind in layers {
-            if let Some(layer) = map.layer_under(kind, location)
-                && let Some(origin) = map
+            let fullscreen = self.fullscreen_window().is_some();
+            for layer in map.layers_on(kind).rev() {
+                if fullscreen && !self.fullscreen_layer_visible(layer, &map) {
+                    continue;
+                }
+                if let Some(origin) = map
                     .layer_geometry(layer)
                     .map(|geometry| geometry.loc - layer.bbox().loc)
-                && let Some((surface, offset)) =
-                    layer.surface_under(location - origin.to_f64(), WindowSurfaceType::ALL)
-            {
-                return Some(Hit {
-                    surface,
-                    origin: (origin + offset).to_f64(),
-                    keyboard: layer
-                        .can_receive_keyboard_focus()
-                        .then(|| layer.wl_surface().clone()),
-                    window: None,
-                });
+                    && let Some((surface, offset)) =
+                        layer.surface_under(location - origin.to_f64(), WindowSurfaceType::ALL)
+                {
+                    return Some(Hit {
+                        surface,
+                        origin: (origin + offset).to_f64(),
+                        keyboard: layer
+                            .can_receive_keyboard_focus()
+                            .then(|| layer.wl_surface().clone()),
+                        window: None,
+                    });
+                }
             }
         }
         None
@@ -265,18 +250,31 @@ impl Server {
             });
         }
         if let Some(window) = self.fullscreen_window() {
-            if let Some(hit) = self.layer_hit(location, &[Layer::Overlay]) {
+            if let Some(hit) =
+                self.layer_hit(location, &[Layer::Overlay, Layer::Top, Layer::Bottom])
+            {
                 return Some(hit);
             }
-            let origin = self.space.element_location(&window)? - window.geometry().loc;
-            return window
-                .surface_under(location - origin.to_f64(), WindowSurfaceType::ALL)
-                .map(|(surface, offset)| Hit {
-                    surface,
-                    origin: (origin + offset).to_f64(),
-                    keyboard: window.toplevel().map(|top| top.wl_surface().clone()),
-                    window: Some(window.clone()),
-                });
+            for window in self.fullscreen_scene_windows(&window) {
+                let Some(origin) = self
+                    .space
+                    .element_location(&window)
+                    .map(|location| location - window.geometry().loc)
+                else {
+                    continue;
+                };
+                if let Some((surface, offset)) =
+                    window.surface_under(location - origin.to_f64(), WindowSurfaceType::ALL)
+                {
+                    return Some(Hit {
+                        surface,
+                        origin: (origin + offset).to_f64(),
+                        keyboard: window.toplevel().map(|top| top.wl_surface().clone()),
+                        window: Some(window),
+                    });
+                }
+            }
+            return None;
         }
         if let Some(hit) = self.layer_hit(location, &[Layer::Overlay, Layer::Top]) {
             return Some(hit);
@@ -426,6 +424,7 @@ impl Server {
                 self.finish_drag();
             }
         }
+        self.update_fullscreen_edges(location);
         let hit = self.hit(location).map(|hit| (hit.surface, hit.origin));
         pointer.motion(
             self,

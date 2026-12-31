@@ -31,6 +31,19 @@ impl Server {
         self.register_window(window.clone(), rect.loc);
         if let Some(entry) = self.windows.last_mut() {
             entry.floating = rect;
+            if !surface.is_override_redirect() {
+                let before = if surface.is_maximized() {
+                    Placement::Maximized
+                } else {
+                    Placement::Floating
+                };
+                entry.before_fullscreen = before;
+                entry.placement = if surface.is_fullscreen() {
+                    Placement::Fullscreen
+                } else {
+                    before
+                };
+            }
         }
         window.on_commit();
         self.update_toplevel(&window);
@@ -41,11 +54,36 @@ impl Server {
         }
     }
     fn place_xwindow(&mut self, surface: &X11Surface, placement: Placement) {
-        if let Some(window) = self
-            .xwindow(surface)
-            .filter(|_| !surface.is_override_redirect())
-        {
-            self.place(&window, placement);
+        if surface.is_override_redirect() {
+            return;
+        }
+        if let Some(window) = self.xwindow(surface) {
+            if self.placement(&window) == Some(Placement::Fullscreen)
+                && matches!(placement, Placement::Maximized | Placement::Floating)
+            {
+                // A client may change underlying maximize state while in
+                // fullscreen; only an explicit unfullscreen request exits.
+                if let Some(entry) = self.windows.iter_mut().find(|entry| entry.window == window) {
+                    entry.before_fullscreen = placement;
+                }
+            } else {
+                self.place(&window, placement);
+            }
+        } else {
+            // _NET_WM_STATE requests may precede Wayland association.
+            // Acknowledge them now; associate_xwindow will apply the geometry.
+            match placement {
+                Placement::Fullscreen => {
+                    let _ = surface.set_fullscreen(true);
+                }
+                Placement::Maximized => {
+                    let _ = surface.set_maximized(true);
+                }
+                Placement::Floating => {
+                    let _ = surface.set_maximized(false);
+                }
+                _ => {}
+            }
         }
     }
     pub(crate) fn raise_xwindow(&mut self, window: &Window) {
@@ -202,6 +240,8 @@ impl XwmHandler for Server {
     fn unfullscreen_request(&mut self, _: XwmId, surface: X11Surface) {
         if let Some(window) = self.xwindow(&surface) {
             self.leave_fullscreen(&window);
+        } else if !surface.is_override_redirect() {
+            let _ = surface.set_fullscreen(false);
         }
     }
     fn minimize_request(&mut self, _: XwmId, surface: X11Surface) {

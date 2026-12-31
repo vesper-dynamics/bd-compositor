@@ -77,6 +77,9 @@ impl Server {
         };
         if next == Placement::Fullscreen && entry.placement != Placement::Fullscreen {
             entry.before_fullscreen = entry.placement;
+            self.fullscreen_edges = Default::default();
+        } else if entry.placement == Placement::Fullscreen && next != Placement::Fullscreen {
+            self.fullscreen_edges = Default::default();
         }
         entry.placement = next;
         if entry.workspace == self.workspace
@@ -141,6 +144,14 @@ impl Server {
             }
         }
         if let Some(top) = window.toplevel() {
+            use smithay::reexports::wayland_server::Resource;
+            let fullscreen_output = if !tiled && next == Placement::Fullscreen {
+                top.wl_surface()
+                    .client()
+                    .and_then(|client| self.output.client_outputs(&client).next())
+            } else {
+                None
+            };
             top.with_pending_state(|state| {
                 for flag in [
                     State::Maximized,
@@ -153,7 +164,7 @@ impl Server {
                 ] {
                     state.states.unset(flag);
                 }
-                state.fullscreen_output = None;
+                state.fullscreen_output = fullscreen_output;
                 if tiled {
                     for flag in [
                         State::TiledLeft,
@@ -246,9 +257,47 @@ impl Server {
     }
     pub(crate) fn fullscreen_window(&self) -> Option<Window> {
         let window = self.focused_window().or_else(|| self.topmost_window())?;
-        (self.placement(&window) == Some(Placement::Fullscreen)
-            && self.space.element_location(&window).is_some())
-        .then_some(window)
+        if self.placement(&window) == Some(Placement::Fullscreen)
+            && self.space.element_location(&window).is_some()
+        {
+            return Some(window);
+        }
+        // X11 can give focus to a separate transient controller or modal
+        // window while its owner remains fullscreen. Do not mistake that
+        // for leaving fullscreen and suddenly expose the desktop.
+        self.space
+            .elements()
+            .rev()
+            .find(|parent| {
+                self.placement(parent) == Some(Placement::Fullscreen)
+                    && Self::fullscreen_companion(parent, &window)
+            })
+            .cloned()
+    }
+    fn fullscreen_companion(parent: &Window, child: &Window) -> bool {
+        let (Some(parent), Some(child)) = (parent.x11_surface(), child.x11_surface()) else {
+            return false;
+        };
+        child.is_transient_for() == Some(parent.window_id())
+            || (child.is_override_redirect()
+                && (parent.pid().is_some_and(|pid| child.pid() == Some(pid))
+                    || (!parent.class().is_empty() && child.class() == parent.class())))
+    }
+    /// Match the fullscreen scene's rendering and input order. Client-owned
+    /// X11 transient windows and override-redirect controllers belong with
+    /// the fullscreen client, not to the desktop behind it.
+    pub(crate) fn fullscreen_scene_windows(&self, fullscreen: &Window) -> Vec<Window> {
+        let mut windows: Vec<_> = self
+            .space
+            .elements()
+            .rev()
+            .filter(|window| {
+                *window != fullscreen && Self::fullscreen_companion(fullscreen, window)
+            })
+            .cloned()
+            .collect();
+        windows.push(fullscreen.clone());
+        windows
     }
     pub(crate) fn topmost_window(&self) -> Option<Window> {
         self.space

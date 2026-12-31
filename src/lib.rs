@@ -6,6 +6,7 @@ mod control;
 pub mod controllers;
 mod focus;
 mod fractional_scale;
+mod fullscreen;
 mod idle;
 mod idle_visibility;
 mod input;

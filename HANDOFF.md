@@ -186,3 +186,28 @@ revocation and real authentication are validated.
   authentication, simulated presentation in the protocol fixture.
   Physical native lock scanout/auth/VT-loss still require local testing;
   do not claim unattended session readiness yet.
+
+## 2026-12-31 · Fullscreen and edge access
+
+Fullscreen geometry is the complete logical output, never the reserved work
+area. Shared scene and hit policy hides normal shell panel layers until actual
+pointer motion reaches their edge, retains the reveal over inset islands,
+and keeps a deliberate shell popover and its anchor visible until dismissal.
+The overlay does not reflow the fullscreen client or change reserved geometry;
+unrelated top layers remain hidden. XDG fullscreen identifies the client's
+bound output. X11 requests before Wayland association retain their state;
+transient/override-redirect controllers can remain above the owning fullscreen
+X11 window, also when a related transient receives focus.
+
+Strict combined native checks passed (58 unit/protocol tests + four CLI,
+two opt-in lock probes ignored). Real private fractional screencopy verified
+existing generic layer suppression and Overlay visibility. Optional
+`scripts/vlc-fullscreen-smoke` ran installed VLC 3.0.24 using the normal
+mixed Qt/XWayland environment, synthetic software-decoded clip and real Split
+shell under virtual KWin. F11 entered and exited full output, video pixels
+were colourful and advancing, windowed transport controls were present, top
+and bottom edges revealed the panels over paused video, the actual calendar
+opened and retained fullscreen, outside click closed it and hid the anchor,
+and prior floating geometry was restored. X11 compositor-managed titlebar
+and window action buttons remain a separate decoration gap. Physical native
+GPU/video acceleration and VLC's own fullscreen controls remain unverified.
