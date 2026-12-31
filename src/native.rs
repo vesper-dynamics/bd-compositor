@@ -1,5 +1,6 @@
 //! Explicit single-output DRM/KMS backend, restricted to a separate active VT.
 mod dev_reload_marker;
+mod dmabuf;
 mod guard;
 mod input_config;
 mod locker;
@@ -160,7 +161,7 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     server.enable_pointer_extensions();
-    server.enable_dmabuf(&scanout.renderer);
+    dmabuf::register(&mut server, &scanout);
     if config.launch.screencopy {
         server.enable_screencopy();
     }
