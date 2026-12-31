@@ -187,6 +187,7 @@ fn exercise(scenario: Scenario) {
         display.dispatch_clients(&mut server).unwrap();
         if ready_rx.try_recv().is_ok() {
             assert!(server.lock.active() && server.lock.awaiting_presentation());
+            crate::bridge::verify_locked(&server);
             assert!(server.lock.surface().is_none());
             assert!(
                 server

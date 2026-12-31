@@ -182,6 +182,7 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut shell_child = None;
     let mut shell_restart =
         crate::shell_restart::ShellRestart::new(server.launch_config.media_keys);
+    let mut bridge = crate::bridge::Bridge::new();
     let mut polkit_child: Option<std::process::Child> = None;
     let mut locker = locker::Supervisor::default();
     let frame_interval = Duration::from_secs_f64(1000.0 / f64::from(mode.refresh.max(1)));
@@ -378,6 +379,11 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             if let Some(control) = control.as_mut() {
                 control.pump(&mut runtime.server);
             }
+            bridge.pump(
+                &runtime.server,
+                shell_restart.describe(&shell_child),
+                shell_restart.restarts,
+            );
             if runtime.active && runtime.session.is_active() {
                 locker.tick(&mut runtime.server);
                 runtime

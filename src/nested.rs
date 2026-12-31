@@ -85,6 +85,7 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
         };
     let mut shell_restart =
         crate::shell_restart::ShellRestart::new(server.launch_config.media_keys);
+    let mut bridge = crate::bridge::Bridge::new();
     let start = Instant::now();
     let mut last_client_frame = Instant::now();
     let mut children = Children::default();
@@ -136,6 +137,11 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
             if let Some(control) = control.as_mut() {
                 control.pump(&mut server);
             }
+            bridge.pump(
+                &server,
+                shell_restart.describe(&shell_child),
+                shell_restart.restarts,
+            );
             if let Some(kind) = server.pending_launch.take()
                 && let Some(socket) = listener.socket_name()
             {

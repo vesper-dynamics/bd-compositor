@@ -2,6 +2,7 @@
 //! never a login-session installer, with no automatic client launches.
 #![deny(missing_docs)]
 mod activation;
+mod bridge;
 mod control;
 pub mod controllers;
 mod focus;

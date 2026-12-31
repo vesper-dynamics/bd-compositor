@@ -44,18 +44,18 @@ enum Action {
     Workspace { index: usize },
 }
 #[derive(Serialize)]
-struct WindowState {
-    id: String,
-    workspace: usize,
-    minimized: bool,
-    active: bool,
-    tiled: bool,
-    placement: &'static str,
-    geometry: Option<Geometry>,
+pub(crate) struct WindowState {
+    pub(crate) id: String,
+    pub(crate) workspace: usize,
+    pub(crate) minimized: bool,
+    pub(crate) active: bool,
+    pub(crate) tiled: bool,
+    pub(crate) placement: &'static str,
+    pub(crate) geometry: Option<Geometry>,
     committed_geometry: Option<Geometry>,
 }
 #[derive(Serialize)]
-struct Geometry {
+pub(crate) struct Geometry {
     x: i32,
     y: i32,
     width: i32,
@@ -72,38 +72,38 @@ impl From<smithay::utils::Rectangle<i32, smithay::utils::Logical>> for Geometry 
     }
 }
 #[derive(Serialize)]
-struct OutputInfo {
+pub(crate) struct OutputInfo {
     name: String,
     width: i32,
     height: i32,
     primary: bool,
 }
 #[derive(Serialize)]
-struct Response {
+pub(crate) struct Response {
     ok: bool,
     native_session: bool,
     logout_pending: bool,
     lock_available: bool,
     lock_starting: bool,
     lock_notice: Option<&'static str>,
-    workspace: usize,
-    windows: Vec<WindowState>,
-    tiling: [bool; 4],
+    pub(crate) workspace: usize,
+    pub(crate) windows: Vec<WindowState>,
+    pub(crate) tiling: [bool; 4],
     toggle_overview: bool,
     toggle_launcher: bool,
     exclusive_layer_focused: bool,
     show_desktop_active: bool,
-    fullscreen_active: bool,
+    pub(crate) fullscreen_active: bool,
     pointer_on_panel: bool,
     pointer_on_task_menu: bool,
     output_width: i32,
     output_height: i32,
-    outputs: Vec<OutputInfo>,
+    pub(crate) outputs: Vec<OutputInfo>,
     work_height: i32,
-    work_area: Option<Geometry>,
+    pub(crate) work_area: Option<Geometry>,
     mapped_layers: usize,
     mapped_panels: usize,
-    panel_rects: Vec<Geometry>,
+    pub(crate) panel_rects: Vec<Geometry>,
     error: Option<&'static str>,
     media_keys: Vec<crate::media_keys::MediaKey>,
 }
@@ -265,6 +265,15 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
             }
         }
     }
+    Response {
+        toggle_overview,
+        toggle_launcher,
+        media_keys,
+        ..snapshot(server)
+    }
+}
+/// Everything about the desktop now, without taking or changing anything.
+pub(crate) fn snapshot(server: &Server) -> Response {
     let focused = server.focused_window().or_else(|| {
         server.workspace_focus[server.workspace]
             .clone()
@@ -398,8 +407,8 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         workspace: server.workspace,
         windows,
         tiling: server.workspace_layout.map(|p| p.enabled()),
-        toggle_overview,
-        toggle_launcher,
+        toggle_overview: false,
+        toggle_launcher: false,
         exclusive_layer_focused: server.exclusive_layer_is_focused(),
         show_desktop_active: server.show_desktop_active(),
         fullscreen_active: server.fullscreen_window().is_some(),
@@ -414,7 +423,7 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         mapped_panels,
         panel_rects,
         error: None,
-        media_keys,
+        media_keys: vec![],
     }
 }
 struct Pending {

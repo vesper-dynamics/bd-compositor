@@ -7,6 +7,8 @@ pub(crate) struct ShellRestart {
     retry: Option<std::time::Instant>,
     attempts: std::collections::VecDeque<std::time::Instant>,
     media_keys: bool,
+    /// How often the shell came back in this session, including reloads.
+    pub(crate) restarts: u32,
 }
 impl ShellRestart {
     pub(crate) fn new(media_keys: bool) -> Self {
@@ -14,6 +16,7 @@ impl ShellRestart {
             retry: None,
             attempts: Default::default(),
             media_keys,
+            restarts: 0,
         }
     }
     pub(crate) fn tick(
@@ -77,10 +80,19 @@ impl ShellRestart {
             Ok(Some(next)) => {
                 *child = Some(next);
                 self.retry = None;
+                self.restarts += 1;
                 server.launch_config.media_keys = self.media_keys;
                 eprintln!("Desktop shell restarted");
             }
             _ => self.retry = Some(now + Duration::from_secs(1)),
+        }
+    }
+    /// The shell's state in one word.
+    pub(crate) fn describe(&self, child: &Option<Child>) -> &'static str {
+        match (child, self.retry) {
+            (Some(_), _) => "running",
+            (None, Some(_)) => "restarting",
+            (None, None) => "stopped",
         }
     }
 }
