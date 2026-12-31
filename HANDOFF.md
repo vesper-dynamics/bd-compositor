@@ -249,3 +249,24 @@ focus/VT loss clear queued requests. The managed shell owns the same palette
 for both shortcut and dock activation, even with old standalone launcher
 flags still present. Strict native tests (59 unit/protocol + four CLI)
 passed, as did bd-desktop's actual isolated launcher-smoke.
+
+## 2026-12-31 · Reachable floating X11 frames and standard close
+
+Alt+F4 is now a fixed exact-Alt clean-close alias on ordinary focused
+windows, separate from the configurable close chord and subject to existing
+lock/grab rules. X11 floating client geometry respects work area and frame
+height when mapped, configured, restored, dragged or resized. Changes to
+shell reservation/output geometry reflow only actual floating outliers.
+Hard client minimum size wins over fit; an oversized minimum keeps the
+top edge and right-side frame actions inside the output.
+
+The actual VLC smoke now tests real virtual-seat Alt+F4 in windowed and
+fullscreen playback and the dock right-click task menu's per-window ×
+action while fullscreen; in all three cases VLC exits. Both default H264
+and optional `scripts/vlc-fullscreen-smoke --hevc10` passed, including
+windowed/restore frame geometry, titlebar drag/snap and window controls.
+HEVC10 uses a generated 1920×1040 Main10 yuv420p10le test clip and software
+decoding (`--avcodec-hw=none`), not the user's film or physical GPU.
+Strict native tests (61 unit/protocol and four CLI; two opt-in lock tests
+ignored) and existing private XWayland grid/workspace smoke passed.
+Hardware decoding and physical native frame timing remain unverified.

@@ -5,6 +5,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 if [[ "${1:-}" != --isolated ]]; then
+    case "${1:-}" in
+        "") mode=h264 ;;
+        --hevc10) mode=hevc10 ;;
+        *) echo "usage: $0 [--hevc10]" >&2; exit 2 ;;
+    esac
     for tool in vlc ffmpeg kwin_wayland dbus-daemon busctl xdotool python3 unshare mount xmessage xprop; do
         command -v "$tool" >/dev/null || { echo "Missing optional dependency: $tool" >&2; exit 2; }
     done
@@ -20,14 +25,16 @@ if [[ "${1:-}" != --isolated ]]; then
         set -e
         mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
         mkdir -m1777 /tmp/.X11-unix
-        exec "$1" --isolated "$2"
-    ' bash "$root/scripts/vlc-fullscreen-smoke" "$logs"
+        exec "$1" --isolated "$2" "$3"
+    ' bash "$root/scripts/vlc-fullscreen-smoke" "$logs" "$mode"
 fi
 test "$$" = 1
 test "$(id -u)" != 0
 test "$(stat -f -c %T /tmp)" = tmpfs
 test ! -e /tmp/.X0-lock
 logs=$2
+mode=$3
+[[ "$mode" = h264 || "$mode" = hevc10 ]]
 tmp=$(mktemp -d /tmp/bd-daily-driver-smoke.vlc.XXXXXX)
 mkdir -p "$tmp"/{home,run,config,cache,data}
 chmod 700 "$tmp/run"
@@ -48,7 +55,11 @@ export DISPLAY=$(sed -n 's/^Session XWayland ready. DISPLAY=\(:[0-9][0-9]*\)$/\1
 [[ "$DISPLAY" =~ ^:[0-9]+$ ]]
 export WAYLAND_DISPLAY=bd-dragon-1
 # Same mixed Qt environment as normal Baby Dragon XWayland launches.
-ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x240:rate=24 -t 15 -an -c:v libx264 -pix_fmt yuv420p "$TMPROOT/synthetic.mp4"
+if [[ "$MODE" = hevc10 ]]; then
+    ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1040:rate=24 -t 15 -an -c:v libx265 -pix_fmt yuv420p10le -profile:v main10 -preset ultrafast -x265-params pools=4:frame-threads=2:log-level=error "$TMPROOT/synthetic.mp4"
+else
+    ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x240:rate=24 -t 15 -an -c:v libx264 -pix_fmt yuv420p "$TMPROOT/synthetic.mp4"
+fi
 QT_QPA_PLATFORM='wayland;xcb' vlc -vv --no-audio --aout=dummy --no-video-title-show --no-one-instance --no-qt-privacy-ask --loop --avcodec-hw=none "$TMPROOT/synthetic.mp4" >"$TMPROOT/app.log" 2>&1 & app=$!
 python3 - "$comp" <<'PY'
 import json, os, re, socket, subprocess, sys, time
@@ -107,8 +118,11 @@ def click(x,y):
 ident=state["windows"][0]["id"]
 req("activate",id=ident)
 wait(lambda: "VLC media player" in subprocess.check_output(["xdotool","getwindowfocus","getwindowname"],text=True),"VLC focused")
+time.sleep(.6)
 original=req()["windows"][0]["committed_geometry"]
-time.sleep(.4)
+assert original["x"]>=state["work_area"]["x"] and original["y"]>=state["work_area"]["y"],original
+assert original["x"]+original["width"]<=state["work_area"]["x"]+state["work_area"]["width"],original
+assert original["y"]+original["height"]<=state["work_area"]["y"]+state["work_area"]["height"],original
 shot("windowed-video")
 key("key","F11")
 def full():
@@ -217,6 +231,53 @@ try:
 finally:
     if fixture.poll() is None: fixture.terminate()
 
+# Each route closes a fresh actual X11 VLC. Feed close as host virtual
+# seat keyboard events, not XTEST, so the compositor binding is tested.
+def host_key(command):
+    subprocess.run([os.environ["INPUT"],command],env=host,check=True,timeout=3)
+def start_vlc(path):
+    log=open(os.path.join(os.environ["TMPROOT"],path+".log"),"wb")
+    app=subprocess.Popen(["vlc","-vv","--no-audio","--aout=dummy","--no-video-title-show","--no-one-instance","--no-qt-privacy-ask","--loop","--avcodec-hw=none",os.path.join(os.environ["TMPROOT"],"synthetic.mp4")],env=dict(os.environ,QT_QPA_PLATFORM="wayland;xcb"),stdout=log,stderr=subprocess.STDOUT)
+    log.close()
+    return app
+for route in ("windowed","fullscreen","dock"):
+    app=start_vlc("close-"+route)
+    try:
+        ident=wait(lambda:(ss["windows"][0]["id"] if (ss:=req())["windows"] else None),"fresh VLC "+route)
+        req("activate",id=ident)
+        wait(lambda:"VLC media player" in subprocess.check_output(["xdotool","getwindowfocus","getwindowname"],text=True),"fresh VLC keyboard focus")
+        time.sleep(.8)
+        already_full=req()["fullscreen_active"]
+        if route!="windowed":
+            if not already_full:
+                key("key","F11")
+            wait(full,"fresh actual VLC fullscreen")
+        elif already_full:
+            key("key","F11")
+            wait(lambda:not req()["fullscreen_active"], "fresh actual VLC windowed")
+        if route=="dock":
+            motion(w/2,h-1)
+            motion(w/2,h-26)
+            pointer("right_click",w/2+10+offset[0],h-26+offset[1])
+            wait(lambda:req()["mapped_layers"]>s["mapped_layers"],"fullscreen task menu opening")
+            assert req()["fullscreen_active"],"task menu exited fullscreen"
+            # The single-task context menu is 370x317, centered on the
+            # clicked dock icon; its per-window close control is to the
+            # right of Minimize, not the menu's own header Close button.
+            menu_y=h-(h-(state["work_area"]["y"]+state["work_area"]["height"]))-4-317
+            shot("fullscreen-task-menu")
+            click(w/2+10+146,menu_y+109)
+        else:
+            host_key("close")
+        wait(lambda:not req()["windows"],"actual VLC closed: "+route)
+        wait(lambda:app.poll() is not None,"VLC process exited: "+route)
+        print("PASS actual VLC close via "+("fullscreen dock task menu" if route=="dock" else "Alt+F4 "+route))
+    finally:
+        if app.poll() is None:
+            app.terminate()
+            try: app.wait(timeout=1)
+            except subprocess.TimeoutExpired: app.kill(); app.wait()
+
 PY
 INNER
-env -i PATH=/usr/bin:/bin USER=fixture HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen TMPROOT="$tmp" LOGS="$logs" COMP="$root/target/debug/bd-compositor" DESKTOP="$root/../bd-desktop/target/debug/bd-desktop" CAPTURE="$root/../bd-desktop/target/debug/examples/appearance-capture" INPUT="$root/../bd-desktop/target/debug/examples/overview-input" timeout -k 2s 70s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh" 2>"$tmp/session.log"
+env -i PATH=/usr/bin:/bin USER=fixture HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen TMPROOT="$tmp" LOGS="$logs" MODE="$mode" COMP="$root/target/debug/bd-compositor" DESKTOP="$root/../bd-desktop/target/debug/bd-desktop" CAPTURE="$root/../bd-desktop/target/debug/examples/appearance-capture" INPUT="$root/../bd-desktop/target/debug/examples/overview-input" timeout -k 2s 120s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh" 2>"$tmp/session.log"

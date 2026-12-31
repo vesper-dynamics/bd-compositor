@@ -43,7 +43,7 @@ The compositor prints its private Wayland socket name. From another terminal, ru
 
 ### Nested shortcuts
 
-- Super+Q: request clean close of focused application.
+- Alt+F4 or Super+Q: request clean close of focused application.
 - Super+F: toggle fullscreen; panel and other surfaces are hidden while focused fullscreen is shown.
 - Super+Left/Right: snap; Super+Up: maximize; Super+Down: minimize.
 - Alt+Tab: cycle current workspace's windows, including minimized windows.

@@ -66,6 +66,8 @@ Extra Ctrl/Shift/AltGr/level-5 or both Super and Alt do not match a configurable
 chord. Caps Lock does not change the letter association. Workspace keys
 Super+1..4 and Super+Shift+1..4, media hardware keys, drag cancellation and
 native Ctrl+Alt+Esc / Ctrl+Alt+F1..F12 retain their separate existing policy.
+Alt+F4 is a fixed conventional alias for clean close of the focused ordinary
+window; it does not replace the remappable close chord.
 The lock, popup and drag gates remain in effect. A cooperating shell owns the
 launcher toggle, even when a legacy standalone launcher program is configured.
 Without a shell the standalone launcher, and in either case the terminal,

@@ -115,21 +115,30 @@ impl XwmHandler for Server {
         // Avoid unbounded or off-screen initial geometry from X clients.
         let zone = layer_map_for_output(&self.output).non_exclusive_zone();
         let rect = surface.geometry();
-        let width = rect.size.w.clamp(1, zone.size.w.max(1));
         let frame = if crate::x11_frame::wanted(&surface) {
             crate::x11_frame::HEIGHT
         } else {
             0
         };
-        let height = rect.size.h.clamp(1, (zone.size.h - frame).max(1));
         let offset = self.sequence.rem_euclid(8) * 32;
         self.sequence = self.sequence.wrapping_add(1);
-        let loc = (
-            zone.loc.x + offset.min((zone.size.w - width).max(0)),
-            zone.loc.y + frame + offset.min((zone.size.h - height - frame).max(0)),
+        let rect = Rectangle::new(
+            (zone.loc.x + offset, zone.loc.y + frame + offset).into(),
+            rect.size,
         );
+        let rect = if crate::x11_frame::ordinary(&surface) {
+            crate::x11_frame::constrain_surface(&surface, rect, zone)
+        } else {
+            crate::x11_frame::constrain_floating(
+                rect,
+                zone,
+                0,
+                Default::default(),
+                Default::default(),
+            )
+        };
         if let Err(error) = surface
-            .configure(Rectangle::new(loc.into(), (width, height).into()))
+            .configure(rect)
             .and_then(|_| surface.set_mapped(true))
         {
             eprintln!("X11 map request failed: {error}");
@@ -194,6 +203,11 @@ impl XwmHandler for Server {
             )
                 .into(),
         );
+        let rect = if crate::x11_frame::ordinary(&surface) {
+            crate::x11_frame::constrain_surface(&surface, rect, zone)
+        } else {
+            rect
+        };
         let _ = surface.configure(rect);
     }
     fn configure_notify(
@@ -229,7 +243,9 @@ impl XwmHandler for Server {
     fn property_notify(&mut self, _: XwmId, surface: X11Surface, property: WmWindowProperty) {
         if matches!(
             property,
-            WmWindowProperty::MotifHints | WmWindowProperty::WindowType
+            WmWindowProperty::MotifHints
+                | WmWindowProperty::WindowType
+                | WmWindowProperty::NormalHints
         ) && let Some(window) = self.xwindow(&surface)
             && !surface.is_override_redirect()
         {
@@ -241,11 +257,12 @@ impl XwmHandler for Server {
                 // A floating client opting into decorations must leave its
                 // new titlebar reachable even at the work-area top edge.
                 let zone = layer_map_for_output(&self.output).non_exclusive_zone();
-                let top = zone.loc.y + self.frame_height(&window);
-                let mut rect = surface.geometry();
-                if rect.loc.y < top {
-                    rect.loc.y = top;
-                    let _ = surface.configure(rect);
+                let old = surface.geometry();
+                if crate::x11_frame::ordinary(&surface) {
+                    let rect = crate::x11_frame::constrain_surface(&surface, old, zone);
+                    if rect != old {
+                        let _ = surface.configure(rect);
+                    }
                 }
             }
         }

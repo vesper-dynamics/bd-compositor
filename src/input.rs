@@ -70,6 +70,18 @@ enum Shortcut {
     NativeVt(i32),
 }
 
+// Conventional desktop close alias, deliberately not a configurable or
+// globally injected command. Exact Alt-only modifier matching.
+fn standard_close(modifiers: &smithay::input::keyboard::ModifiersState, symbol: u32) -> bool {
+    symbol == keysyms::KEY_F4
+        && modifiers.alt
+        && !modifiers.logo
+        && !modifiers.ctrl
+        && !modifiers.shift
+        && !modifiers.iso_level3_shift
+        && !modifiers.iso_level5_shift
+}
+
 /// Translate configured keys only after lock, grabs, drag and reserved
 /// native/media/workspace paths have been evaluated. Unconfigured launch
 /// actions are forwarded to the client.
@@ -388,7 +400,14 @@ impl Server {
                             });
                         }
                         let frame = self.frame_height(&window);
-                        let at = (
+                        let size = self
+                            .windows
+                            .iter()
+                            .find(|e| e.window == window)
+                            .map(|entry| entry.floating.size)
+                            .filter(|size| size.w > 0 && size.h > 0)
+                            .unwrap_or_else(|| window.geometry().size);
+                        let at: Point<i32, Logical> = (
                             target
                                 .x
                                 .clamp(zone.loc.x, zone.loc.x + zone.size.w.max(1) - 1),
@@ -396,25 +415,28 @@ impl Server {
                                 zone.loc.y + frame.min(zone.size.h.max(1) - 1),
                                 zone.loc.y + zone.size.h.max(1) - 1,
                             ),
-                        );
-                        self.space.map_element(window.clone(), at, true);
-                        let floating_size = if let Some(entry) =
-                            self.windows.iter_mut().find(|e| e.window == window)
+                        )
+                            .into();
+                        let rect = if let Some(x11) = window
+                            .x11_surface()
+                            .filter(|s| crate::x11_frame::ordinary(s))
                         {
-                            entry.floating.loc = at.into();
-                            entry.floating.size
+                            crate::x11_frame::constrain_surface(
+                                x11,
+                                Rectangle::new(target, size),
+                                zone,
+                            )
                         } else {
-                            window.geometry().size
+                            Rectangle::new(at, size)
                         };
+                        self.space.map_element(window.clone(), rect.loc, true);
+                        if let Some(entry) = self.windows.iter_mut().find(|e| e.window == window) {
+                            entry.floating.loc = rect.loc;
+                            if window.x11_surface().is_some() {
+                                entry.floating.size = rect.size;
+                            }
+                        }
                         if let Some(x11) = window.x11_surface() {
-                            let rect = Rectangle::new(
-                                at.into(),
-                                if floating_size.w > 0 && floating_size.h > 0 {
-                                    floating_size
-                                } else {
-                                    x11.geometry().size
-                                },
-                            );
                             let _ = x11.configure(rect);
                         }
                         self.snap_preview = self
@@ -454,6 +476,12 @@ impl Server {
                                 x11.min_size().unwrap_or((1, 1).into()),
                                 x11.max_size().unwrap_or_default(),
                             );
+                            let target = if crate::x11_frame::ordinary(x11) {
+                                let zone = layer_map_for_output(&self.output).non_exclusive_zone();
+                                crate::x11_frame::constrain_surface(x11, target, zone)
+                            } else {
+                                target
+                            };
                             self.space.map_element(window.clone(), target.loc, true);
                             let _ = x11.configure(target);
                         }
@@ -745,6 +773,10 @@ impl Server {
                                 }
                                 _ => None,
                             }
+                        } else if standard_close(modifiers, handle.modified_sym().raw())
+                            && server.focused_window().is_some()
+                        {
+                            Some(Shortcut::Close)
                         } else {
                             configured_shortcut(
                                 &server.launch_config,
@@ -805,13 +837,7 @@ impl Server {
                         self.cycle_windows();
                     } else if let Some(window) = self.focused_window() {
                         match action {
-                            Shortcut::Close => {
-                                if let Some(top) = window.toplevel() {
-                                    top.send_close();
-                                } else if let Some(x11) = window.x11_surface() {
-                                    let _ = x11.close();
-                                }
-                            }
+                            Shortcut::Close => self.close_window(&window),
                             Shortcut::Fullscreen => {
                                 if self.placement(&window) == Some(Placement::Fullscreen) {
                                     self.leave_fullscreen(&window);
@@ -915,6 +941,31 @@ impl Server {
 mod configurable_tests {
     use super::*;
     use smithay::input::keyboard::ModifiersState;
+    #[test]
+    fn conventional_close_is_exact_alt_f4() {
+        let alt = ModifiersState {
+            alt: true,
+            ..Default::default()
+        };
+        assert!(standard_close(&alt, keysyms::KEY_F4));
+        assert!(!standard_close(&alt, keysyms::KEY_F3));
+        assert!(!standard_close(&ModifiersState::default(), keysyms::KEY_F4));
+        for modifiers in [
+            ModifiersState { ctrl: true, ..alt },
+            ModifiersState { shift: true, ..alt },
+            ModifiersState { logo: true, ..alt },
+            ModifiersState {
+                iso_level3_shift: true,
+                ..alt
+            },
+            ModifiersState {
+                iso_level5_shift: true,
+                ..alt
+            },
+        ] {
+            assert!(!standard_close(&modifiers, keysyms::KEY_F4));
+        }
+    }
     #[test]
     fn launch_gates_remain_explicit_and_extra_modifiers_forward() {
         let logo = ModifiersState {

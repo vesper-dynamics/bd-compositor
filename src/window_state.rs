@@ -126,6 +126,22 @@ impl Server {
     ) {
         let rect = if tiled || next != Placement::Floating {
             crate::x11_frame::inner(rect, self.frame_height(window))
+        } else if let Some(surface) = window
+            .x11_surface()
+            .filter(|s| crate::x11_frame::ordinary(s))
+        {
+            let zone = layer_map_for_output(&self.output).non_exclusive_zone();
+            let clamped = crate::x11_frame::constrain_surface(surface, rect, zone);
+            if clamped != rect
+                && let Some(entry) = self
+                    .windows
+                    .iter_mut()
+                    .find(|entry| &entry.window == window)
+            {
+                entry.floating = clamped;
+                entry.restoring_floating = true;
+            }
+            clamped
         } else {
             rect
         };
@@ -258,6 +274,31 @@ impl Server {
             for window in layouts {
                 self.apply_manual_placement(&window);
             }
+        }
+        // Shell reservations and output geometry can change after initial
+        // X11 map. Reconfigure only actual outliers, never every layer frame.
+        let zone = layer_map_for_output(&self.output).non_exclusive_zone();
+        let outliers: Vec<_> = self
+            .windows
+            .iter()
+            .filter(|entry| {
+                entry.workspace == self.workspace
+                    && entry.handle.is_some()
+                    && !entry.minimized
+                    && entry.placement == Placement::Floating
+                    && entry.tile.is_none()
+            })
+            .filter(|entry| {
+                entry.window.x11_surface().is_some_and(|surface| {
+                    crate::x11_frame::ordinary(surface)
+                        && crate::x11_frame::constrain_surface(surface, entry.floating, zone)
+                            != entry.floating
+                })
+            })
+            .map(|entry| entry.window.clone())
+            .collect();
+        for window in outliers {
+            self.apply_manual_placement(&window);
         }
     }
     pub(crate) fn fullscreen_window(&self) -> Option<Window> {

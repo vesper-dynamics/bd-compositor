@@ -4,7 +4,7 @@
 use crate::{server::Server, window_state::Placement};
 use smithay::{
     desktop::Window,
-    utils::{Logical, Point, Rectangle},
+    utils::{Logical, Point, Rectangle, Size},
     xwayland::{X11Surface, xwm::WmWindowType},
 };
 
@@ -19,13 +19,66 @@ pub(crate) enum FrameAction {
     Close,
 }
 
-pub(crate) fn wanted(surface: &X11Surface) -> bool {
+pub(crate) fn ordinary(surface: &X11Surface) -> bool {
     !surface.is_override_redirect()
-        && !surface.is_decorated()
         && matches!(
             surface.window_type(),
             None | Some(WmWindowType::Normal | WmWindowType::Dialog | WmWindowType::Utility)
         )
+}
+
+pub(crate) fn wanted(surface: &X11Surface) -> bool {
+    ordinary(surface) && !surface.is_decorated()
+}
+
+/// Bound client-requested floating geometry to the usable output. Preserve
+/// an application's hard minimum; if it physically cannot fit, align the
+/// right edge (window actions) and top edge (drag region) inside the output.
+pub(crate) fn constrain_floating(
+    rect: Rectangle<i32, Logical>,
+    zone: Rectangle<i32, Logical>,
+    frame: i32,
+    min: Size<i32, Logical>,
+    max: Size<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    let dimension = |requested: i32, available: i32, min: i32, max: i32| {
+        let min = min.clamp(1, 32768);
+        let max = if max > 0 {
+            max.clamp(min, 32768)
+        } else {
+            32768
+        };
+        requested.clamp(min, available.max(min).min(max))
+    };
+    let frame = frame.min((zone.size.h - 1).max(0));
+    let w = dimension(rect.size.w, zone.size.w, min.w, max.w);
+    let h = dimension(rect.size.h, zone.size.h - frame, min.h, max.h);
+    let right = zone.loc.x + zone.size.w;
+    let top = zone.loc.y + frame;
+    let left = if w > zone.size.w {
+        right - w
+    } else {
+        rect.loc.x.clamp(zone.loc.x, right - w)
+    };
+    let y = rect
+        .loc
+        .y
+        .clamp(top, (zone.loc.y + zone.size.h - h).max(top));
+    Rectangle::new((left, y).into(), (w, h).into())
+}
+
+pub(crate) fn constrain_surface(
+    surface: &X11Surface,
+    rect: Rectangle<i32, Logical>,
+    zone: Rectangle<i32, Logical>,
+) -> Rectangle<i32, Logical> {
+    constrain_floating(
+        rect,
+        zone,
+        if wanted(surface) { HEIGHT } else { 0 },
+        surface.min_size().unwrap_or_default(),
+        surface.max_size().unwrap_or_default(),
+    )
 }
 
 pub(crate) fn outer(mut client: Rectangle<i32, Logical>, height: i32) -> Rectangle<i32, Logical> {
@@ -124,4 +177,22 @@ fn frame_geometry_round_trip_and_buttons() {
     assert_eq!(action(bar, (425., 15.).into()), Some(FrameAction::Minimize));
     assert_eq!(action(bar, (200., 15.).into()), Some(FrameAction::Move));
     assert_eq!(action(bar, (200., 40.).into()), None);
+}
+
+#[test]
+fn floating_video_fits_work_area_and_minimum_keeps_title_actions_reachable() {
+    let zone = Rectangle::new((0, 46).into(), (1280, 700).into());
+    let oversized = Rectangle::new((300, 200).into(), (1920, 1040).into());
+    let fitted = constrain_floating(oversized, zone, HEIGHT, Size::default(), Size::default());
+    assert_eq!(outer(fitted, HEIGHT), zone);
+    let constrained =
+        constrain_floating(oversized, zone, HEIGHT, (1500, 900).into(), Size::default());
+    assert_eq!(constrained.size, (1500, 900).into());
+    assert_eq!(constrained.loc.x + constrained.size.w, 1280);
+    assert_eq!(constrained.loc.y - HEIGHT, 46);
+    let small = Rectangle::new((1100, 600).into(), (300, 200).into());
+    assert!(zone.contains_rect(outer(
+        constrain_floating(small, zone, HEIGHT, Size::default(), Size::default()),
+        HEIGHT
+    )));
 }
