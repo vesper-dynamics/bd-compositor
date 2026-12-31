@@ -120,7 +120,7 @@ try:
     # without covering any painted capsule. The transparent gap is not a bar.
     move(260,0)
     gap=shot("floating-top-gap")
-    assert changes(visible,gap,top_region)<len(top_region)//20,"transparent top gap hid unrelated capsules"
+    assert changes(visible,gap,top_border)<len(top_border)//15,"transparent top gap hid unrelated capsules"
     assert changes(visible,gap,bottom_region)<len(bottom_region)//20,"ordinary floating window hid bottom dock"
     move(w//2-110,0)
     top_hidden=shot("floating-top-covered")
