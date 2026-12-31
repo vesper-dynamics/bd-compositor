@@ -304,7 +304,7 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "Ctrl+Alt+Esc exits; Ctrl+Alt+F1..F12 requests VT switching. No clients unless explicitly requested."
         );
-        xevents = crate::xwayland::start(&mut display, &mut runtime.server)?;
+        xevents = crate::xwayland::start_or_continue(&mut display, &mut runtime.server);
         event_loop.dispatch(Duration::ZERO, &mut runtime)?;
         if runtime.stop
             || !runtime.active

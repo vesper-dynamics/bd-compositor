@@ -1,6 +1,6 @@
 //! Rootless X11 window management for the explicit session-local X server.
 mod runtime;
-pub(crate) use runtime::{XEvents, XRuntime, dispatch, start};
+pub(crate) use runtime::{XEvents, XRuntime, dispatch, start, start_or_continue};
 
 use crate::{server::Server, window_state::Placement};
 use smithay::{
@@ -50,6 +50,21 @@ impl Server {
     }
     fn remove_xwindow(&mut self, surface: &X11Surface) {
         if let Some(window) = self.xwindow(surface) {
+            self.remove_window(&window);
+        }
+    }
+    /// Forget the X server and its windows; the Wayland session carries on.
+    fn abandon_x11(&mut self) {
+        self.x11.xwm = None;
+        self.x11.display = None;
+        self.x11.failed = false;
+        let windows: Vec<_> = self
+            .windows
+            .iter()
+            .filter(|w| w.window.x11_surface().is_some())
+            .map(|w| w.window.clone())
+            .collect();
+        for window in windows {
             self.remove_window(&window);
         }
     }

@@ -147,16 +147,29 @@ pub(crate) fn start(
     Ok(Some(events))
 }
 
+/// X11 support is optional in a real session: without it, only X11 apps fail.
+#[cfg_attr(not(feature = "drm"), allow(dead_code))]
+pub(crate) fn start_or_continue(
+    display: &mut Display<Server>,
+    server: &mut Server,
+) -> Option<XEvents> {
+    start(display, server).unwrap_or_else(|error| {
+        eprintln!("X11 apps are unavailable in this session: {error}");
+        server.abandon_x11();
+        None
+    })
+}
+
 pub(crate) fn dispatch(
     events: &mut Option<XEvents>,
     server: &mut Server,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if let Some(events) = events {
-        events.events.dispatch(Duration::ZERO, server)?;
+    if let Some(running) = events {
+        running.events.dispatch(Duration::ZERO, server)?;
         if server.x11.failed {
-            return Err(
-                "XWayland disconnected; exiting this session, no host display fallback".into(),
-            );
+            eprintln!("XWayland stopped; its apps have closed and the session continues");
+            *events = None;
+            server.abandon_x11();
         }
     }
     Ok(())

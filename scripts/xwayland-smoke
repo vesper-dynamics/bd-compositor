@@ -137,6 +137,38 @@ PY
     observer=
     cat "$TMPROOT/observer.log"
     grep -q '^PASS independent XWayland task observer received Closed once$' "$TMPROOT/observer.log"
+    # Losing the X server closes its apps, never the session around it.
+    xmessage -title BD-X11-Smoke "X server loss" > "$TMPROOT/app.log" 2>&1 & app=$!
+    python3 - "$comp" <<'PY'
+import json, os, signal, socket, sys, time
+children = [int(p) for p in open(f'/proc/{sys.argv[1]}/task/{sys.argv[1]}/children').read().split()]
+def environ(pid):
+    return dict(x.split(b'=', 1) for x in open(f'/proc/{pid}/environ', 'rb').read().split(b'\0') if b'=' in x)
+env = next(e for e in map(environ, children) if b'BD_CONTROL_SOCKET' in e)
+def windows():
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(1); sock.connect(env[b'BD_CONTROL_SOCKET'])
+        sock.sendall(json.dumps({'version':1,'token':env[b'BD_CONTROL_TOKEN'].decode(),'action':{'kind':'snapshot'}}).encode()+b'\n')
+        state = json.loads(sock.makefile('rb').readline())
+    assert state['ok']
+    return len(state['windows'])
+def wait(count):
+    for _ in range(100):
+        if windows() == count: return
+        time.sleep(.05)
+    raise AssertionError(f'expected {count} windows, found {windows()}')
+wait(1)
+servers = [int(p) for p in os.listdir('/proc') if p.isdigit() and open(f'/proc/{p}/comm').read().strip() == 'Xwayland']
+assert len(servers) == 1, servers
+os.kill(servers[0], signal.SIGKILL)
+wait(0)
+time.sleep(.5)
+assert windows() == 0
+print('PASS X server loss closed its window and left the session running')
+PY
+    kill -0 "$comp"
+    wait "$app" || true
+    app=
     kill -TERM "$comp"
     wait "$comp" || { cat "$TMPROOT/comp.log"; exit 1; }
     comp=
