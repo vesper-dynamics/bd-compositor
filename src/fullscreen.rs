@@ -1,13 +1,15 @@
-//! Fullscreen owns the complete output. Shell layers that normally reserve
-//! space are ephemeral overlays here; their normal layer geometry and the
-//! work area never change. Edge motion reveals only the touched edge, while
-//! a deliberate shell popover stays visible until the normal close path.
+//! Ephemeral shell-edge visibility. Fullscreen owns the complete output;
+//! non-reserving Split anchors also dodge ordinary windows that cover an
+//! actual capsule. Reveal never changes layer geometry or reserved work area.
 use crate::server::Server;
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     desktop::{LayerMap, LayerSurface, layer_map_for_output},
-    utils::{Logical, Point, Rectangle},
-    wayland::shell::wlr_layer::{Anchor, Layer},
+    utils::{IsAlive, Logical, Point, Rectangle},
+    wayland::{
+        compositor::{RectangleKind, RegionAttributes, SurfaceAttributes, with_states},
+        shell::wlr_layer::{Anchor, ExclusiveZone, Layer},
+    },
 };
 
 const EDGE_TRIGGER: f64 = 3.;
@@ -90,57 +92,175 @@ pub(crate) fn shell_popover(namespace: &str) -> bool {
 pub(crate) fn shell_anchor(namespace: &str) -> bool {
     matches!(
         namespace,
-        "org.babydragon.panel" | "org.babydragon.information"
+        "org.babydragon.panel"
+            | "org.babydragon.information"
+            | "org.babydragon.split-dock"
+            | "org.babydragon.split-information"
     )
 }
+pub(crate) fn shell_dock(namespace: &str) -> bool {
+    matches!(
+        namespace,
+        "org.babydragon.panel" | "org.babydragon.split-dock"
+    )
+}
+
+fn dodge_anchor(layer: &LayerSurface) -> bool {
+    matches!(
+        layer.namespace(),
+        "org.babydragon.split-dock" | "org.babydragon.split-information"
+    ) && !matches!(
+        layer.cached_state().exclusive_zone,
+        ExclusiveZone::Exclusive(_)
+    )
+}
+
+/// The transparent gaps of Split's full-width layer are not islands. Test
+/// its committed actual input region (including subtraction) against an
+/// intersecting client rectangle. Bound complexity for arbitrary clients.
+fn region_intersects(region: Option<&RegionAttributes>, query: Rectangle<i32, Logical>) -> bool {
+    let Some(region) = region else {
+        return true;
+    };
+    if region.rects.len() > 128 {
+        return true;
+    }
+    let mut uncovered = vec![query];
+    for (kind, rect) in region.rects.iter().rev() {
+        match kind {
+            RectangleKind::Add => {
+                if uncovered
+                    .iter()
+                    .any(|piece| piece.intersection(*rect).is_some())
+                {
+                    return true;
+                }
+            }
+            RectangleKind::Subtract => {
+                uncovered = Rectangle::subtract_rects_many(uncovered, [*rect]);
+                if uncovered.is_empty() {
+                    return false;
+                }
+                if uncovered.len() > 256 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 fn mapped(layer: &LayerSurface) -> bool {
     with_renderer_surface_state(layer.wl_surface(), |state| state.buffer().is_some())
         .unwrap_or(false)
 }
 
 impl Server {
-    /// Update only on actual pointer motion, never simply because an app
-    /// entered fullscreen. Locked/confined interaction cannot reveal a bar.
-    pub(crate) fn update_fullscreen_edges(&mut self, point: Point<f64, Logical>) {
+    /// Use mapped committed window geometry, not placement intentions. X11
+    /// frame pixels count as normal window geometry; menus/tooltips/override-
+    /// redirect windows and layer-shell overlays cannot trigger dodging.
+    fn dodge_covered(&self, layer: &LayerSurface, map: &LayerMap) -> bool {
+        if !dodge_anchor(layer) || !mapped(layer) {
+            return false;
+        }
+        let Some(geometry) = map.layer_geometry(layer) else {
+            return false;
+        };
+        let origin = geometry.loc - layer.bbox().loc;
+        self.space
+            .elements()
+            .filter(|window| {
+                window.alive() && window.x11_surface().is_none_or(crate::x11_frame::ordinary)
+            })
+            .any(|window| {
+                let Some(rect) = self.space.element_geometry(window) else {
+                    return false;
+                };
+                if rect.size.w <= 0 || rect.size.h <= 0 {
+                    return false;
+                }
+                let rect = crate::x11_frame::outer(rect, self.frame_height(window));
+                let rect = if let Some(tile) = self.tiled_rect(window) {
+                    let Some(rect) = rect.intersection(tile) else {
+                        return false;
+                    };
+                    rect
+                } else {
+                    rect
+                };
+                let Some(mut overlap) = rect.intersection(geometry) else {
+                    return false;
+                };
+                overlap.loc -= origin;
+                with_states(layer.wl_surface(), |states| {
+                    region_intersects(
+                        states
+                            .cached_state
+                            .get::<SurfaceAttributes>()
+                            .current()
+                            .input_region
+                            .as_ref(),
+                        overlap,
+                    )
+                })
+            })
+    }
+
+    /// Update only on actual pointer motion. Locked/confined interactions
+    /// and client/compositor-owned drags cannot reveal an edge.
+    pub(crate) fn update_shell_edges(&mut self, point: Point<f64, Logical>) {
         let mut next = RevealedEdges::default();
+        let fullscreen = self.fullscreen_window().is_some();
         if !self.lock.active()
-            && self.fullscreen_window().is_some()
             && !self.pointer_locked()
+            && self.drag.is_none()
+            && self.frame_press.is_none()
             && !self.seat.get_pointer().is_some_and(|p| p.is_grabbed())
             && let Some(output) = self.logical_output_geometry()
         {
             let map = layer_map_for_output(&self.output);
             for layer in map.layers().filter(|layer| shell_anchor(layer.namespace())) {
-                if let Some(edge) = edge(layer.cached_state().anchor)
+                if (fullscreen || self.dodge_covered(layer, &map))
+                    && let Some(edge) = edge(layer.cached_state().anchor)
                     && let Some(geometry) = map.layer_geometry(layer)
                     && (touches_edge(edge, point, output)
-                        || (self.fullscreen_edges.contains(edge)
+                        || (self.shell_edges.contains(edge)
                             && within_edge_corridor(edge, point, geometry, output)))
                 {
                     next.insert(edge);
                 }
             }
         }
-        self.fullscreen_edges = next;
+        self.shell_edges = next;
     }
 
-    /// Shared scene, input and keyboard-focus policy. Names are UI hints,
-    /// not authority to access a privileged service or to bypass locking.
-    pub(crate) fn fullscreen_layer_visible(&self, layer: &LayerSurface, map: &LayerMap) -> bool {
+    /// One visibility policy for scene, pointer hit-testing and keyboard focus.
+    /// Names are UI hints, not authority for privileged services.
+    pub(crate) fn shell_layer_visible(
+        &self,
+        layer: &LayerSurface,
+        map: &LayerMap,
+        fullscreen: bool,
+    ) -> bool {
+        // Real shell popovers and explicit overlays stay visible in either
+        // mode. Non-shell Top/Bottom layers retain the old fullscreen policy.
         if layer.layer() == Layer::Overlay || shell_popover(layer.namespace()) {
             return true;
         }
-        if !shell_anchor(layer.namespace()) {
+        if fullscreen && !shell_anchor(layer.namespace()) {
             return false;
+        }
+        if !fullscreen && !self.dodge_covered(layer, map) {
+            return true;
         }
         let Some(anchor_edge) = edge(layer.cached_state().anchor) else {
             return false;
         };
-        if self.fullscreen_edges.contains(anchor_edge) && !self.pointer_locked() {
+        if self.shell_edges.contains(anchor_edge) && !self.pointer_locked() {
             return true;
         }
-        // Keep the opening anchor visible while its popover is open; moving
-        // the pointer from the anchor into the popover should not flicker.
+        // Keep the opening anchor visible while its related popover is
+        // open, including pointer travel through the gap.
         map.layers().any(|other| {
             shell_popover(other.namespace())
                 && mapped(other)
@@ -152,6 +272,31 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transparent_gaps_and_ordered_subtraction_do_not_cover_islands() {
+        let left = Rectangle::new((10, 0).into(), (100, 40).into());
+        let middle = Rectangle::new((500, 0).into(), (160, 40).into());
+        let hole = Rectangle::new((545, 0).into(), (50, 40).into());
+        let region = RegionAttributes {
+            rects: vec![
+                (RectangleKind::Add, left),
+                (RectangleKind::Add, middle),
+                (RectangleKind::Subtract, hole),
+            ],
+        };
+        assert!(!region_intersects(
+            Some(&region),
+            Rectangle::new((200, 0).into(), (200, 40).into())
+        ));
+        assert!(!region_intersects(Some(&region), hole));
+        assert!(region_intersects(
+            Some(&region),
+            Rectangle::new((530, 0).into(), (70, 40).into())
+        ));
+        assert!(!region_intersects(Some(&RegionAttributes::default()), left));
+        assert!(region_intersects(None, left));
+    }
+
     #[test]
     fn reveal_only_at_edge_then_remain_through_inset() {
         let out = Rectangle::from_size((1280, 800).into());

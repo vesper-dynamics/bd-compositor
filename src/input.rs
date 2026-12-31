@@ -128,7 +128,7 @@ impl Server {
         for &kind in layers {
             let fullscreen = self.fullscreen_window().is_some();
             for layer in map.layers_on(kind).rev() {
-                if fullscreen && !self.fullscreen_layer_visible(layer, &map) {
+                if !self.shell_layer_visible(layer, &map, fullscreen) {
                     continue;
                 }
                 if let Some(origin) = map
@@ -491,7 +491,7 @@ impl Server {
                 self.finish_drag();
             }
         }
-        self.update_fullscreen_edges(location);
+        self.update_shell_edges(location);
         let hit = if self.frame_press.is_some() && !self.lock.active() {
             None
         } else {
@@ -554,7 +554,7 @@ impl Server {
         }
 
         let pointer = self.seat.get_pointer().expect("registered nested pointer");
-        let serial = SERIAL_COUNTER.next_serial();
+        let mut serial = SERIAL_COUNTER.next_serial();
         if state == ButtonState::Released && self.frame_buttons.remove(&button) {
             if button != 0x110 {
                 return;
@@ -609,7 +609,26 @@ impl Server {
                 return;
             }
 
-            let hit = self.hit(pointer.current_location());
+            let location = pointer.current_location();
+            let hit = self.hit(location);
+            // A window may cover an island between pointer motion and click.
+            // Reconcile the actual target before sending a press; do not
+            // treat this as an edge-revealing physical pointer motion.
+            let target = hit.as_ref().map(|hit| (hit.surface.clone(), hit.origin));
+            if pointer.current_focus().as_ref() != target.as_ref().map(|(surface, _)| surface) {
+                pointer.motion(
+                    self,
+                    target,
+                    &MotionEvent {
+                        location,
+                        serial,
+                        time,
+                    },
+                );
+                pointer.frame(self);
+                serial = SERIAL_COUNTER.next_serial();
+                self.refresh_pointer_extensions();
+            }
             self.dismiss_shell_popovers(hit.as_ref());
             if let Some(hit) = hit {
                 if let Some(window) = hit.window {

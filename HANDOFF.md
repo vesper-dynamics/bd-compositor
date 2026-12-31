@@ -270,3 +270,31 @@ decoding (`--avcodec-hw=none`), not the user's film or physical GPU.
 Strict native tests (61 unit/protocol and four CLI; two opt-in lock tests
 ignored) and existing private XWayland grid/workspace smoke passed.
 Hardware decoding and physical native frame timing remain unverified.
+
+## 2026-12-31 · Ephemeral non-reserving Split edges
+
+Split has explicit anchor namespaces `org.babydragon.split-dock` and
+`org.babydragon.split-information`. Their non-reserving variants dodge
+ordinary visible windows only when committed geometry intersects a real
+capsule's committed input region, so transparent gaps are not bars.
+X11 legacy frames are included in the window rectangle; override-redirect,
+menu and tooltip-like X11 surfaces do not trigger dodge. The two edges
+are independent and the actual screen edge reveals the corresponding
+anchor above the window. Related open shell popovers retain their anchor
+until normal dismissal; unrelated explicit Overlay surfaces remain visible.
+Rendering, hit testing and exclusive keyboard focus use the same policy.
+Stationary-pointer presses refresh stale focus without creating an
+artificial edge reveal. Explicitly reserved Split and legacy panels retain
+their prior ordinary placement behavior, as does true fullscreen for
+both presentations.
+
+`scripts/split-dodge-smoke` is an isolated actual Split shell, ordinary
+X11 fixture, virtual seat and screenshots: committed work area 1280×800,
+floating center/transparent top gap visible, covered top hidden without
+hiding bottom, hidden hits delivered to app, actual calendar reveal and
+dismissal, maximize across full output, top/bottom edge overlay reveals
+without reflow, and independent top-right/bottom-right quarter and
+left-half snapping. Existing explicit-reserve VLC fullscreen regression
+also passed with the renamed Split namespaces. Strict native checks
+passed (64 unit/protocol, four CLI; two opt-in lock tests ignored).
+No physical desktop, devices, packages or installed binaries were changed.

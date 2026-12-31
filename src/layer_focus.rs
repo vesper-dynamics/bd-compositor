@@ -46,11 +46,8 @@ impl Server {
             let fullscreen = self.fullscreen_window().is_some();
             map.layers()
                 .filter(|layer| {
-                    if fullscreen {
-                        self.fullscreen_layer_visible(layer, &map)
-                    } else {
-                        matches!(layer.layer(), Layer::Overlay | Layer::Top)
-                    }
+                    self.shell_layer_visible(layer, &map, fullscreen)
+                        && (fullscreen || matches!(layer.layer(), Layer::Overlay | Layer::Top))
                 })
                 .filter(|layer| {
                     layer.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive

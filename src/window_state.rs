@@ -77,9 +77,9 @@ impl Server {
         };
         if next == Placement::Fullscreen && entry.placement != Placement::Fullscreen {
             entry.before_fullscreen = entry.placement;
-            self.fullscreen_edges = Default::default();
+            self.shell_edges = Default::default();
         } else if entry.placement == Placement::Fullscreen && next != Placement::Fullscreen {
-            self.fullscreen_edges = Default::default();
+            self.shell_edges = Default::default();
         }
         entry.placement = next;
         if entry.workspace == self.workspace

@@ -70,9 +70,9 @@ pub(crate) fn roots(server: &Server) -> Vec<PlacedRoot> {
     }
     let map = layer_map_for_output(&server.output);
     for layer in map.layers().rev() {
-        // Explicit fullscreen policy: hide normal panels, but edge-revealed
-        // shell anchors and their open popovers remain above the app.
-        if fullscreen.is_some() && !server.fullscreen_layer_visible(layer, &map) {
+        // The compositor owns visibility; rendering and input share this
+        // exact policy for fullscreen and non-reserving Split dodging.
+        if !server.shell_layer_visible(layer, &map, fullscreen.is_some()) {
             continue;
         }
         if let Some(geometry) = map.layer_geometry(layer) {

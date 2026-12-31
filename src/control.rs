@@ -339,7 +339,7 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
             mapped_layers += 1;
             // A cooperating shell's layer namespace is a presentation hint,
             // not a permission or authentication credential.
-            if layer.namespace() == "org.babydragon.panel" {
+            if crate::fullscreen::shell_dock(layer.namespace()) {
                 mapped_panels += 1;
                 if panel_rects.len() < 16
                     && let Some(rect) = map.layer_geometry(layer)

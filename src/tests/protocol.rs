@@ -433,7 +433,21 @@ fn announces_globals_and_configures_toplevel_and_panel() {
                     .hit((80., 25.).into())
                     .is_some_and(|hit| hit.window.is_none())
             );
-            server.motion((80., 100.).into(), 13);
+            // Visibility can change while the pointer is stationary.
+            // A subsequent click must enter the app instead of the stale
+            // mapped shell surface, without magically revealing the edge.
+            server.shell_edges = Default::default();
+            let pointer = server.seat.get_pointer().unwrap();
+            let app_hit = server.hit((80., 25.).into()).unwrap().surface;
+            assert_ne!(pointer.current_focus().as_ref(), Some(&app_hit));
+            let earlier_authority = server.input_authority.take();
+            server.button(0x110, smithay::backend::input::ButtonState::Pressed, 13);
+            assert_eq!(pointer.current_focus().as_ref(), Some(&app_hit));
+            server.button(0x110, smithay::backend::input::ButtonState::Released, 14);
+            // Preserve the separately simulated event whose serial the
+            // client fixture will later validate against the popup protocol.
+            server.input_authority = earlier_authority;
+            server.motion((80., 100.).into(), 15);
             assert!(!shell_layer_visible(&server), "leaving the anchor hides it");
             assert_eq!(
                 before,

@@ -19,7 +19,7 @@ impl Server {
             self.remember_floating(&window);
             self.space.unmap_elem(&window);
         }
-        self.fullscreen_edges = Default::default();
+        self.shell_edges = Default::default();
         self.workspace = next;
         let visible: Vec<_> = self
             .windows

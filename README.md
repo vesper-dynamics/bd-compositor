@@ -44,7 +44,7 @@ The compositor prints its private Wayland socket name. From another terminal, ru
 ### Nested shortcuts
 
 - Alt+F4 or Super+Q: request clean close of focused application.
-- Super+F: toggle fullscreen; panel and other surfaces are hidden while focused fullscreen is shown.
+- Super+F: toggle true full-output fullscreen. Shell islands hide and temporarily reveal at the corresponding screen edge. Normal maximized and snapped windows also use the complete non-reserved work area; non-reserving Split islands dodge only when an actual capsule is covered.
 - Super+Left/Right: snap; Super+Up: maximize; Super+Down: minimize.
 - Alt+Tab: cycle current workspace's windows, including minimized windows.
 - Super+1–4: switch workspace; Super+Shift+1–4: move focused window.

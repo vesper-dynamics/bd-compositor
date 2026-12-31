@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Real Split shell, X11 window, virtual nested seat and private screenshot.
+# Never open a physical display, host X server, real HOME or system bus.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+if [[ "${1:-}" != --isolated ]]; then
+    for tool in kwin_wayland dbus-daemon busctl xmessage xdotool python3 unshare mount; do
+        command -v "$tool" >/dev/null || { echo "Missing optional dependency: $tool" >&2; exit 2; }
+    done
+    cargo build --locked --bin bd-compositor
+    (cd ../bd-desktop && cargo build --locked --bin bd-desktop --example overview-input --example appearance-capture)
+    logs=$(mktemp -d "$root/target/split-dodge-smoke.XXXXXX")
+    echo "Private Split dodge smoke: $logs"
+    exec unshare --user --map-root-user --mount --net --pid --fork --kill-child --mount-proc --propagation private bash -c '
+        set -e
+        mount -t tmpfs -o mode=1777,size=256M tmpfs /tmp
+        mkdir -m1777 /tmp/.X11-unix
+        exec "$1" --isolated "$2"
+    ' bash "$root/scripts/split-dodge-smoke" "$logs"
+fi
+test "$$" = 1 && test "$(id -u)" = 0 && test "$(stat -f -c %T /tmp)" = tmpfs
+test ! -e /tmp/.X0-lock
+logs=$2
+tmp=$(mktemp -d /tmp/bd-daily-driver-smoke.dodge.XXXXXX)
+mkdir -p "$tmp"/{home,run,config,cache,data}
+chmod 700 "$tmp/run"
+trap 'for log in "$tmp"/*.log; do [[ ! -f "$log" ]] || cp -- "$log" "$logs/"; done' EXIT
+cat >"$tmp/inner.sh" <<'INNER'
+set -euo pipefail
+host= comp= app=
+cleanup() { for p in "$app" "$comp" "$host"; do [[ -z "$p" ]] || kill -TERM "$p" 2>/dev/null || true; done; }
+trap cleanup EXIT
+kwin_wayland --virtual --no-lockscreen --no-global-shortcuts --no-kactivities --socket bd-host --width 1440 --height 900 >"$TMPROOT/host.log" 2>&1 & host=$!
+for _ in $(seq 1 100); do [[ -S "$XDG_RUNTIME_DIR/bd-host" ]] && break; kill -0 "$host"; sleep .1; done
+test -S "$XDG_RUNTIME_DIR/bd-host"
+WAYLAND_DISPLAY=bd-host "$COMP" --nested --xwayland on --screencopy on --shell-program "$DESKTOP" --shell-arg --panel --shell-arg --split --shell-arg --live-tasks >"$TMPROOT/comp.log" 2>&1 & comp=$!
+for _ in $(seq 1 100); do grep -q 'Session XWayland ready. DISPLAY=:' "$TMPROOT/comp.log" && break; kill -0 "$comp"; sleep .1; done
+export DISPLAY=$(sed -n 's/^Session XWayland ready. DISPLAY=\(:[0-9][0-9]*\)$/\1/p' "$TMPROOT/comp.log")
+[[ "$DISPLAY" =~ ^:[0-9]+$ ]]
+export WAYLAND_DISPLAY=bd-dragon-1
+python3 - "$comp" <<'PY'
+import json, os, re, socket, subprocess, sys, time
+from PIL import Image
+def wait(test,label,timeout=8):
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        try:
+            if result:=test(): return result
+        except (OSError,ValueError,KeyError): pass
+        time.sleep(.08)
+    raise AssertionError(label)
+def credentials():
+    for pid in open(f"/proc/{sys.argv[1]}/task/{sys.argv[1]}/children").read().split():
+        try: e=dict(x.split(b"=",1) for x in open(f"/proc/{pid}/environ","rb").read().split(b"\0") if b"=" in x)
+        except OSError: continue
+        if b"BD_CONTROL_SOCKET" in e: return e
+e=wait(credentials,"shell control")
+def req(kind="snapshot",**kw):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(1); s.connect(e[b"BD_CONTROL_SOCKET"])
+        s.sendall(json.dumps({"version":1,"token":e[b"BD_CONTROL_TOKEN"].decode(),"action":{"kind":kind,**kw}}).encode()+b"\n")
+        state=json.loads(s.makefile("rb").readline())
+        assert state["ok"],state
+        return state
+def shot(name):
+    path=os.path.join(os.environ["LOGS"],name+".png")
+    env={k:v for k,v in os.environ.items() if k not in ("DISPLAY","WAYLAND_SOCKET")}
+    env.update(BD_APPEARANCE_CAPTURE="private",BD_DAILY_SMOKE="private")
+    subprocess.run([os.environ["CAPTURE"],path],env=env,check=True,timeout=4)
+    return Image.open(path).convert("RGB")
+def key(*args):
+    subprocess.run(["xdotool",*map(str,args)],check=True,timeout=4)
+base=wait(lambda:(s if (s:=req())["mapped_layers"]==2 else None),"actual Split shell")
+w,h=base["output_width"],base["output_height"]
+whole={"x":0,"y":0,"width":w,"height":h}
+assert base["work_area"]==whole,("Split must not reserve work area",base)
+host={k:v for k,v in os.environ.items() if k not in ("DISPLAY","WAYLAND_SOCKET")}
+host.update(WAYLAND_DISPLAY="bd-host",BD_DAILY_SMOKE="private")
+def pointer(kind,*coords):
+    subprocess.run([os.environ["INPUT"],kind,*map(str,coords)],env=host,check=True,timeout=4)
+    time.sleep(.2)
+query=subprocess.Popen(["busctl","--address",os.environ["DBUS_SESSION_BUS_ADDRESS"],"call","org.kde.KWin","/KWin","org.kde.KWin","queryWindowInfo"],stdout=subprocess.PIPE)
+time.sleep(.3)
+pointer("click",640,400)
+info=query.communicate(timeout=3)[0].decode()
+assert '"caption" s "Baby Dragon nested compositor"' in info,info
+values={name:float(re.search(rf'"{name}" d (-?[0-9.]+)',info)[1]) for name in ("x","y","width","height")}
+offset=values["x"],values["y"]+values["height"]-h
+def motion(x,y): pointer("motion",x+offset[0],y+offset[1])
+def click(x,y): pointer("click",x+offset[0],y+offset[1])
+def drag(x,y,ex,ey): pointer("drag",x+offset[0],y+offset[1],ex+offset[0],ey+offset[1])
+top_region=[(x,y) for x in range(w//2-76,w//2+76,2) for y in range(8,43,2)]
+top_border=[(x,y) for x in range(w//2-60,w//2+60,2) for y in (7,8,43,44)]
+bottom_region=[(x,y) for x in range(w//2-48,w//2-12,2) for y in range(h-48,h-10,2)]
+def changes(a,b,points): return sum(a.getpixel(p)!=b.getpixel(p) for p in points)
+def stable_work():
+    state=req()
+    assert state["work_area"]==whole,state
+    assert not state["fullscreen_active"],state
+    return state
+app=subprocess.Popen(["xmessage","-title","DodgeFixture","-geometry","220x200","ordinary floating window"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+try:
+    ident=wait(lambda:(s["windows"][0]["id"] if (s:=req())["windows"] else None),"normal X11 window")
+    req("activate",id=ident)
+    xid=subprocess.check_output(["xdotool","search","--name","DodgeFixture"],text=True).splitlines()[0]
+    def current(): return stable_work()["windows"][0]
+    def move(x,y):
+        key("windowmove",xid,x,y+30)
+        wait(lambda:abs(current()["committed_geometry"]["x"]-x)<=2 and abs(current()["committed_geometry"]["y"]-y)<=2,"actual floating move")
+        motion(1000,400)
+        time.sleep(.3)
+    def place(name,rect):
+        wait(lambda:current()["placement"]==name and current()["committed_geometry"]==rect,"actual snapped/maximized rectangle "+name)
+        motion(1000,400)
+        time.sleep(.3)
+    move(440,270)
+    visible=shot("floating-center")
+    # A floating window can intersect the full-width top layer rectangle
+    # without covering any painted capsule. The transparent gap is not a bar.
+    move(260,0)
+    gap=shot("floating-top-gap")
+    assert changes(visible,gap,top_region)<len(top_region)//20,"transparent top gap hid unrelated capsules"
+    assert changes(visible,gap,bottom_region)<len(bottom_region)//20,"ordinary floating window hid bottom dock"
+    move(w//2-110,0)
+    top_hidden=shot("floating-top-covered")
+    assert changes(gap,top_hidden,top_region)>len(top_region)//4,"covering the clock did not dodge top islands"
+    assert changes(gap,top_hidden,bottom_region)<len(bottom_region)//20,"top overlap hid bottom dock"
+    click(w//2,26)
+    assert req()["mapped_layers"]==2,"hidden top island retained a live input hit"
+    motion(w//2,1); motion(w//2,26)
+    top_revealed=shot("floating-top-reveal")
+    assert changes(top_hidden,top_revealed,top_region)>len(top_region)//4,"top edge did not reveal covered island"
+    click(w//2,26)
+    wait(lambda:req()["mapped_layers"]==3,"calendar receives actual edge-overlay input")
+    motion(w//2,125)
+    popover=shot("floating-top-popover")
+    assert changes(top_revealed,popover,top_region)<len(top_region)//10,"anchor hid while popover was open"
+    click(300,400)
+    wait(lambda:req()["mapped_layers"]==2,"outside dismissal")
+    motion(1000,400)
+    hidden_again=shot("floating-top-hidden-again")
+    assert changes(top_revealed,hidden_again,top_region)>len(top_region)//4,"top anchor remained after dismissal"
+    print("PASS actual floating overlap and transparent gap, hidden hit, edge overlay calendar and outside dismissal")
+    move(440,270)
+    r=current()["committed_geometry"]
+    drag(r["x"]+45,r["y"]+15,w//2,1)
+    place("maximized",whole)
+    max_hidden=shot("maximized-hidden")
+    motion(w//2,1); motion(w//2,26)
+    max_top=shot("maximized-top-reveal")
+    assert changes(max_hidden,max_top,top_region)>len(top_region)//4
+    assert changes(max_hidden,max_top,bottom_region)<len(bottom_region)//20
+    motion(w//2,h-1); motion(w//2,h-26)
+    max_bottom=shot("maximized-bottom-reveal")
+    assert changes(max_hidden,max_bottom,bottom_region)>len(bottom_region)//4
+    assert changes(max_hidden,max_bottom,top_region)<len(top_region)//20
+    motion(1000,400)
+    assert current()["committed_geometry"]==whole
+    print("PASS actual normal maximize uses complete output; independently revealed edges do not resize")
+    # Drag an ordinary maximized titlebar to the upper right corner; only
+    # the top edge is now covered. Then drag its restored strip to lower right.
+    drag(400,15,w-1,1)
+    place("top-right",{"x":w//2,"y":0,"width":w//2,"height":h//2})
+    top_right=shot("snap-top-right")
+    assert changes(visible,top_right,bottom_region)<len(bottom_region)//15,"top quarter hid unrelated dock"
+    motion(w//2,1);motion(w//2,26)
+    top_right_reveal=shot("snap-top-right-reveal")
+    assert changes(top_right,top_right_reveal,top_region)>len(top_region)//4
+    motion(1000,400)
+    drag(850,15,w-1,h-1)
+    place("bottom-right",{"x":w//2,"y":h//2,"width":w//2,"height":h//2})
+    bottom_right=shot("snap-bottom-right")
+    assert changes(visible,bottom_right,top_border)<len(top_border)//15,"bottom quarter hid unrelated top islands"
+    motion(w//2,h-1); motion(w//2,h-26)
+    bottom_right_reveal=shot("snap-bottom-right-reveal")
+    assert changes(bottom_right,bottom_right_reveal,bottom_region)>len(bottom_region)//4
+    motion(1000,400)
+    drag(850,h//2+15,1,h//2)
+    place("left",{"x":0,"y":0,"width":w//2,"height":h})
+    stable_work()
+    print("PASS real quarter/half snapping occupies full usable output with independent top/bottom dodge")
+finally:
+    app.terminate()
+    try: app.wait(timeout=1)
+    except subprocess.TimeoutExpired: app.kill();app.wait()
+PY
+INNER
+env -i PATH=/usr/bin:/bin USER=fixture HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen TMPROOT="$tmp" LOGS="$logs" COMP="$root/target/debug/bd-compositor" DESKTOP="$root/../bd-desktop/target/debug/bd-desktop" CAPTURE="$root/../bd-desktop/target/debug/examples/appearance-capture" INPUT="$root/../bd-desktop/target/debug/examples/overview-input" timeout -k 2s 65s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh" 2>"$tmp/session.log"
