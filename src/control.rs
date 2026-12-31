@@ -90,6 +90,7 @@ struct Response {
     windows: Vec<WindowState>,
     tiling: [bool; 4],
     toggle_overview: bool,
+    toggle_launcher: bool,
     exclusive_layer_focused: bool,
     show_desktop_active: bool,
     fullscreen_active: bool,
@@ -118,6 +119,7 @@ impl Response {
             windows: vec![],
             tiling: [false; 4],
             toggle_overview: false,
+            toggle_launcher: false,
             exclusive_layer_focused: false,
             show_desktop_active: false,
             fullscreen_active: false,
@@ -161,6 +163,7 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
     let minimize = matches!(&request.action, Action::Minimize { .. });
     let polling = matches!(request.action, Action::PollMedia | Action::PollShell);
     let toggle_overview = polling && std::mem::take(&mut server.overview_requested);
+    let toggle_launcher = polling && std::mem::take(&mut server.launcher_requested);
     let media_keys = if polling {
         server.media_keys.drain()
     } else {
@@ -377,6 +380,7 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         windows,
         tiling: server.workspace_layout.map(|p| p.enabled()),
         toggle_overview,
+        toggle_launcher,
         exclusive_layer_focused: server.exclusive_layer_is_focused(),
         show_desktop_active: server.show_desktop_active(),
         fullscreen_active: server.fullscreen_window().is_some(),
@@ -668,6 +672,39 @@ fn workspace_tiling_and_overview_poll_are_authorized_and_one_shot() {
             serde_json::json!({"kind":"move_window","workspace":1,"id":"stale"})
         )
         .ok
+    );
+    server.launcher_requested = true;
+    assert!(
+        !request(
+            &mut server,
+            "fixture",
+            &action("fixture", serde_json::json!({"kind":"snapshot"}))
+        )
+        .toggle_launcher
+    );
+    assert!(
+        !request(
+            &mut server,
+            "fixture",
+            &action("wrong", serde_json::json!({"kind":"poll_shell"}))
+        )
+        .ok
+    );
+    assert!(
+        request(
+            &mut server,
+            "fixture",
+            &action("fixture", serde_json::json!({"kind":"poll_shell"}))
+        )
+        .toggle_launcher
+    );
+    assert!(
+        !request(
+            &mut server,
+            "fixture",
+            &action("fixture", serde_json::json!({"kind":"poll_media"}))
+        )
+        .toggle_launcher
     );
     server.overview_requested = true;
     assert!(

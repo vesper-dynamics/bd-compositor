@@ -238,3 +238,14 @@ passed client-size grid tiling/restore, keyboard focus, minimize/restore,
 workspace switching, foreign-toplevel closure and lock/socket cleanup.
 Physical native hardware remains untested. No runtime overlay, package
 or published source was modified by this checkpoint.
+
+## 2026-12-31 · Unified managed launcher shortcut
+
+Super+Space routes a one-shot toggle to the configured cooperating shell
+instead of creating an external launcher process. Shell-less explicit
+standalone launch configuration remains supported. The private authenticated
+poll consumes toggle parity exactly once; lock, shell reset, and backend
+focus/VT loss clear queued requests. The managed shell owns the same palette
+for both shortcut and dock activation, even with old standalone launcher
+flags still present. Strict native tests (59 unit/protocol + four CLI)
+passed, as did bd-desktop's actual isolated launcher-smoke.

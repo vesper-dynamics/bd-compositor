@@ -66,9 +66,11 @@ Extra Ctrl/Shift/AltGr/level-5 or both Super and Alt do not match a configurable
 chord. Caps Lock does not change the letter association. Workspace keys
 Super+1..4 and Super+Shift+1..4, media hardware keys, drag cancellation and
 native Ctrl+Alt+Esc / Ctrl+Alt+F1..F12 retain their separate existing policy.
-The lock, popup and drag gates and explicitly configured launcher/terminal
-program checks remain in effect. Editing a launcher binding never authorizes
-a program to run.
+The lock, popup and drag gates remain in effect. A cooperating shell owns the
+launcher toggle, even when a legacy standalone launcher program is configured.
+Without a shell the standalone launcher, and in either case the terminal,
+require explicit program configuration. Editing a launcher binding never
+authorizes a program to run.
 
 ## Checks
 

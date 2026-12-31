@@ -57,6 +57,7 @@ enum Shortcut {
     Cycle,
     ToggleTiling,
     Overview,
+    ShellLauncher,
     SnapLeft,
     SnapRight,
     Maximize,
@@ -80,6 +81,7 @@ fn configured_shortcut(
     use crate::{launch::LaunchKind, shortcuts::Action};
     match launch.shortcuts.match_key(modifiers, symbol)? {
         Action::Close => Some(Shortcut::Close),
+        Action::Launcher if launch.has_shell() => Some(Shortcut::ShellLauncher),
         Action::Launcher if launch.enabled(LaunchKind::Launcher) => {
             Some(Shortcut::Launch(LaunchKind::Launcher))
         }
@@ -797,6 +799,8 @@ impl Server {
                         );
                     } else if matches!(action, Shortcut::Overview) {
                         self.overview_requested = !self.overview_requested;
+                    } else if matches!(action, Shortcut::ShellLauncher) {
+                        self.launcher_requested = !self.launcher_requested;
                     } else if matches!(action, Shortcut::Cycle) {
                         self.cycle_windows();
                     } else if let Some(window) = self.focused_window() {
@@ -821,6 +825,7 @@ impl Server {
                             Shortcut::Minimize => self.minimize(&window),
                             Shortcut::ToggleTiling
                             | Shortcut::Overview
+                            | Shortcut::ShellLauncher
                             | Shortcut::Cycle
                             | Shortcut::Workspace(_, _)
                             | Shortcut::Launch(_)
@@ -959,6 +964,20 @@ mod configurable_tests {
         assert!(matches!(
             configured_shortcut(&config, &logo, keysyms::KEY_Return),
             Some(Shortcut::Launch(crate::launch::LaunchKind::Terminal))
+        ));
+        let managed = crate::launch::LaunchConfig::parse(
+            &[
+                "--shell-program",
+                "/usr/bin/false",
+                "--launcher-program",
+                "/usr/bin/false",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert!(matches!(
+            configured_shortcut(&managed, &logo, keysyms::KEY_space),
+            Some(Shortcut::ShellLauncher)
         ));
     }
 }

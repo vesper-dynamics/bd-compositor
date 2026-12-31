@@ -50,7 +50,7 @@ The compositor prints its private Wayland socket name. From another terminal, ru
 - Super+1–4: switch workspace; Super+Shift+1–4: move focused window.
 - Super+Shift+T: toggle current workspace tiling; Super+Shift+W: show/hide the configured shell workspace overview.
 
-These keys belong only to the nested seat; the host compositor may intercept them. Optional program configuration enables Super+Space (launcher toggle with a clean close request to a direct child) and Super+Enter (terminal):
+These keys belong only to the nested seat; the host compositor may intercept them. With the cooperating desktop shell configured, Super+Space toggles the very same launcher used by the dock Apps button through the private shell control channel. In shell-less usage, optional program configuration enables the standalone Super+Space launcher (a clean close request to the direct child toggles it) and Super+Enter (terminal):
 
 ```sh
 cargo run --locked -- --nested \
@@ -58,7 +58,7 @@ cargo run --locked -- --nested \
   --terminal-program foot
 ```
 
-Programs are literal argv, started only on the deliberate shortcut. The child receives the nested Wayland display and no X11 DISPLAY unless XWayland is explicitly enabled; application behavior outside the compositor is still its own. No launch shortcuts are enabled by default. Named cursors use the host window's cursor theme; client cursor images are rendered with their hotspots inside the nested scene. No host cursor setting is changed.
+Programs are literal argv, started only on the deliberate shortcut. The child receives the nested Wayland display and no X11 DISPLAY unless XWayland is explicitly enabled; application behavior outside the compositor is still its own. Without a cooperating shell or explicitly configured programs, launch shortcuts are not enabled. Named cursors use the host window's cursor theme; client cursor images are rendered with their hotspots inside the nested scene. No host cursor setting is changed.
 
 This is a compositor foundation, not a production greeter session. Physical rendering, input/VT recovery and broader client interoperability need hardware tests. Nested fractional scale, private protocol tests for the session-lock foundation and rootless XWayland are implemented within the documented development boundaries; native multi-output/scaling, authentication, and expanded XWayland interoperability remain work. The compositor owns surfaces and input, never activity history or model context: bd-collaboration and bd-context provide that state for bd-desktop.
 

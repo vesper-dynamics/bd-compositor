@@ -102,6 +102,7 @@ pub fn run_with(config: LaunchConfig) -> Result<(), Box<dyn std::error::Error>> 
                     WinitEvent::Focus(false) => {
                         server.media_keys.clear();
                         server.overview_requested = false;
+                        server.launcher_requested = false;
                         server.cancel_data_drag(start.elapsed().as_millis() as u32);
                     }
                     WinitEvent::Redraw => redraw = true,

@@ -48,6 +48,7 @@ impl ShellRestart {
             server.launch_config.media_keys = false;
             server.media_keys.clear();
             server.overview_requested = false;
+            server.launcher_requested = false;
         }
         if !active
             || server.lock.active()
