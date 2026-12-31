@@ -95,6 +95,7 @@ struct Response {
     show_desktop_active: bool,
     fullscreen_active: bool,
     pointer_on_panel: bool,
+    pointer_on_task_menu: bool,
     output_width: i32,
     output_height: i32,
     outputs: Vec<OutputInfo>,
@@ -124,6 +125,7 @@ impl Response {
             show_desktop_active: false,
             fullscreen_active: false,
             pointer_on_panel: false,
+            pointer_on_task_menu: false,
             output_width: 0,
             output_height: 0,
             outputs: vec![],
@@ -369,6 +371,23 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
                 && loc.y <= f64::from(r.y + r.height) + pad
         })
     });
+    // Private cooperating-shell hover reconciliation: a GPUI layer may
+    // not receive a final hover-leave event when the pointer crosses to
+    // another surface. Use the actual mapped menu bounds, never capture.
+    let pointer_on_task_menu = server.seat.get_pointer().is_some_and(|pointer| {
+        let location = pointer.current_location();
+        map.layers().any(|layer| {
+            layer.namespace() == "org.babydragon.task-menu"
+                && smithay::backend::renderer::utils::with_renderer_surface_state(
+                    layer.wl_surface(),
+                    |state| state.buffer().is_some(),
+                )
+                .unwrap_or(false)
+                && map
+                    .layer_geometry(layer)
+                    .is_some_and(|rect| rect.to_f64().contains(location))
+        })
+    });
     Response {
         ok: true,
         native_session: server.native_session(),
@@ -385,6 +404,7 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
         show_desktop_active: server.show_desktop_active(),
         fullscreen_active: server.fullscreen_window().is_some(),
         pointer_on_panel,
+        pointer_on_task_menu,
         output_width,
         output_height,
         outputs,

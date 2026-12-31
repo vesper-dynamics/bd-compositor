@@ -298,3 +298,13 @@ left-half snapping. Existing explicit-reserve VLC fullscreen regression
 also passed with the renamed Split namespaces. Strict native checks
 passed (64 unit/protocol, four CLI; two opt-in lock tests ignored).
 No physical desktop, devices, packages or installed binaries were changed.
+
+## 2026-12-31 · Grouped preview pointer reconciliation
+
+The private authenticated shell snapshot exposes one additional boolean,
+`pointer_on_task_menu`, computed from the currently mapped task-menu
+layer bounds and logical pointer location. It supports cross-layer hover
+leave reconciliation without recording input or capturing the screen.
+Desktop grouped preview tests exercise the real value during maximized
+nonreserving Split dock reveal, preview transit, leave/hide and re-entry.
+Native strict suite passed (64 unit/protocol, four CLI; two opt-in ignored).
