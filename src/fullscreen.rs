@@ -5,6 +5,7 @@ use crate::server::Server;
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     desktop::{LayerMap, LayerSurface, layer_map_for_output},
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{IsAlive, Logical, Point, Rectangle},
     wayland::{
         compositor::{RectangleKind, RegionAttributes, SurfaceAttributes, with_states},
@@ -74,6 +75,24 @@ fn within_edge_corridor(
             Edge::Left => point.x < geometry.loc.x + geometry.size.w,
             Edge::Right => point.x >= geometry.loc.x,
         }
+}
+
+impl Server {
+    /// Where this client's own shell popover is. A window it opens from there
+    /// takes that place, and may be pulled out of it while the button is held.
+    pub(crate) fn own_popover(
+        &self,
+        surface: &WlSurface,
+    ) -> Option<(WlSurface, Point<i32, Logical>)> {
+        let client = surface.client()?;
+        let map = layer_map_for_output(&self.output);
+        map.layers()
+            .find(|layer| {
+                shell_popover(layer.namespace())
+                    && layer.wl_surface().client().as_ref() == Some(&client)
+            })
+            .and_then(|layer| Some((layer.wl_surface().clone(), map.layer_geometry(layer)?.loc)))
+    }
 }
 
 pub(crate) fn shell_popover(namespace: &str) -> bool {

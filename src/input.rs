@@ -173,10 +173,14 @@ impl Server {
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
-        if &root != surface.wl_surface() {
+        let pulled_out = || {
+            self.own_popover(surface.wl_surface())
+                .is_some_and(|(popover, _)| popover == root)
+        };
+        if &root != surface.wl_surface() && !(moving && pulled_out()) {
             return None;
         }
-        let window = self.window_for(&root)?;
+        let window = self.window_for(surface.wl_surface())?;
         let placement = self.placement(&window)?;
         if placement == Placement::Fullscreen
             || (!moving && placement != Placement::Floating)

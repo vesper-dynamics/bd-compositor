@@ -308,3 +308,9 @@ leave reconciliation without recording input or capturing the screen.
 Desktop grouped preview tests exercise the real value during maximized
 nonreserving Split dock reveal, preview transit, leave/hide and re-entry.
 Native strict suite passed (64 unit/protocol, four CLI; two opt-in ignored).
+
+## 2026-12-31 · Pulling a window out of a popover
+
+A window opened by the client that owns an open shell popover appears in the
+popover's place, and may be moved by the press still held on that popover
+(`own_popover`, `valid_drag`). Tested by bd-desktop's `daily-driver-smoke --split`.

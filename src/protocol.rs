@@ -108,9 +108,12 @@ impl XdgShellHandler for Server {
         let zone = layer_map_for_output(&self.output).non_exclusive_zone();
         let offset = (self.sequence % 8) * 32;
         self.sequence = self.sequence.wrapping_add(1);
-        let pos = (zone.loc.x + offset, zone.loc.y + offset);
+        let pos = self.own_popover(surface.wl_surface()).map_or_else(
+            || (zone.loc.x + offset, zone.loc.y + offset).into(),
+            |(_, place)| place,
+        );
         let window = Window::new_wayland_window(surface);
-        self.register_window(window, pos.into());
+        self.register_window(window, pos);
     }
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
         self.position_popup(&surface, positioner);
