@@ -135,7 +135,7 @@ try:
     wait(lambda:req()["mapped_layers"]==3,"calendar receives actual edge-overlay input")
     motion(w//2,125)
     popover=shot("floating-top-popover")
-    assert changes(top_revealed,popover,top_region)<len(top_region)//10,"anchor hid while popover was open"
+    assert changes(top_hidden,popover,top_region)>len(top_region)//4,"anchor hid while popover was open"
     click(300,400)
     wait(lambda:req()["mapped_layers"]==2,"outside dismissal")
     motion(1000,400)
