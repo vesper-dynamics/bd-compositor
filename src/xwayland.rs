@@ -1,6 +1,8 @@
 //! Rootless X11 window management for the explicit session-local X server.
 mod runtime;
-pub(crate) use runtime::{XEvents, XRuntime, dispatch, start, start_or_continue};
+#[cfg(feature = "drm")]
+pub(crate) use runtime::start_or_continue;
+pub(crate) use runtime::{XEvents, XRuntime, dispatch, start};
 
 use crate::{server::Server, window_state::Placement};
 use smithay::{
