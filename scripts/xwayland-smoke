@@ -107,7 +107,7 @@ try:
             tiled=req('snapshot')['windows'][0]
             xwin=subprocess.check_output(['xdotool','getwindowfocus'],text=True).strip()
             geometry=dict(line.split('=',1) for line in subprocess.check_output(['xdotool','getwindowgeometry','--shell',xwin],text=True).splitlines() if '=' in line)
-            if tiled['geometry']==tiled['committed_geometry'] and int(geometry['WIDTH'])==tiled['geometry']['width'] and int(geometry['HEIGHT'])==tiled['geometry']['height']: break
+            if tiled['geometry']==tiled['committed_geometry'] and int(geometry['WIDTH'])==tiled['geometry']['width'] and int(geometry['HEIGHT'])+30==tiled['geometry']['height']: break
             time.sleep(.05)
         else:raise AssertionError(f'X11 tile did not commit: {tiled}, {geometry}')
         assert req('set_tiling',workspace=0,enabled=False)['ok']
@@ -152,4 +152,4 @@ PY
 done
 cat "$TMPROOT/comp.log"; cat "$TMPROOT/app.log"; exit 1
 INNER
-env -i PATH=/usr/bin:/bin USER="$USER" HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen TMPROOT="$tmp" COMP="$target/debug/bd-compositor" OBSERVER="$target/debug/examples/foreign-close-observer" timeout -k 2s 30s dbus-run-session -- bash "$tmp/smoke.sh" 2>"$tmp/session.log"
+env -i PATH=/usr/bin:/bin USER="$USER" HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen TMPROOT="$tmp" COMP="$target/debug/bd-compositor" OBSERVER="$target/debug/examples/foreign-close-observer" timeout -k 2s 30s dbus-run-session -- bash "$tmp/smoke.sh" 2>"$tmp/session.log"

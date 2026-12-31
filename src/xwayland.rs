@@ -116,12 +116,17 @@ impl XwmHandler for Server {
         let zone = layer_map_for_output(&self.output).non_exclusive_zone();
         let rect = surface.geometry();
         let width = rect.size.w.clamp(1, zone.size.w.max(1));
-        let height = rect.size.h.clamp(1, zone.size.h.max(1));
+        let frame = if crate::x11_frame::wanted(&surface) {
+            crate::x11_frame::HEIGHT
+        } else {
+            0
+        };
+        let height = rect.size.h.clamp(1, (zone.size.h - frame).max(1));
         let offset = self.sequence.rem_euclid(8) * 32;
         self.sequence = self.sequence.wrapping_add(1);
         let loc = (
             zone.loc.x + offset.min((zone.size.w - width).max(0)),
-            zone.loc.y + offset.min((zone.size.h - height).max(0)),
+            zone.loc.y + frame + offset.min((zone.size.h - height - frame).max(0)),
         );
         if let Err(error) = surface
             .configure(Rectangle::new(loc.into(), (width, height).into()))
@@ -164,12 +169,19 @@ impl XwmHandler for Server {
             return;
         }
         let zone = layer_map_for_output(&self.output).non_exclusive_zone();
+        let frame = if crate::x11_frame::wanted(&surface) {
+            crate::x11_frame::HEIGHT
+        } else {
+            0
+        };
         let rect = Rectangle::new(
             (
                 x.unwrap_or(old.loc.x)
                     .clamp(zone.loc.x, zone.loc.x + zone.size.w.max(1) - 1),
-                y.unwrap_or(old.loc.y)
-                    .clamp(zone.loc.y, zone.loc.y + zone.size.h.max(1) - 1),
+                y.unwrap_or(old.loc.y).clamp(
+                    zone.loc.y + frame.min(zone.size.h.max(1) - 1),
+                    zone.loc.y + zone.size.h.max(1) - 1,
+                ),
             )
                 .into(),
             (
@@ -214,7 +226,29 @@ impl XwmHandler for Server {
             }
         }
     }
-    fn property_notify(&mut self, _: XwmId, surface: X11Surface, _: WmWindowProperty) {
+    fn property_notify(&mut self, _: XwmId, surface: X11Surface, property: WmWindowProperty) {
+        if matches!(
+            property,
+            WmWindowProperty::MotifHints | WmWindowProperty::WindowType
+        ) && let Some(window) = self.xwindow(&surface)
+            && !surface.is_override_redirect()
+        {
+            if self.tiled_rect(&window).is_some() {
+                self.reflow_tiling();
+            } else if self.placement(&window) != Some(Placement::Floating) {
+                self.apply_manual_placement(&window);
+            } else {
+                // A floating client opting into decorations must leave its
+                // new titlebar reachable even at the work-area top edge.
+                let zone = layer_map_for_output(&self.output).non_exclusive_zone();
+                let top = zone.loc.y + self.frame_height(&window);
+                let mut rect = surface.geometry();
+                if rect.loc.y < top {
+                    rect.loc.y = top;
+                    let _ = surface.configure(rect);
+                }
+            }
+        }
         if let Some(handle) = self
             .xwindow(&surface)
             .and_then(|window| self.windows.iter().find(|w| w.window == window))

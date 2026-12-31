@@ -103,6 +103,11 @@ pub(crate) struct Hit {
     pub(crate) window: Option<smithay::desktop::Window>,
 }
 use crate::fullscreen::{shell_anchor, shell_popover};
+use crate::x11_frame::FrameAction;
+enum Target {
+    Client(Hit),
+    Frame(Window, FrameAction),
+}
 impl Server {
     fn layer_hit(&self, location: Point<f64, Logical>, layers: &[Layer]) -> Option<Hit> {
         let map = layer_map_for_output(&self.output);
@@ -241,21 +246,35 @@ impl Server {
         }
     }
     pub(crate) fn hit(&self, location: Point<f64, Logical>) -> Option<Hit> {
+        match self.target(location)? {
+            Target::Client(hit) => Some(hit),
+            Target::Frame(..) => None,
+        }
+    }
+    fn target(&self, location: Point<f64, Logical>) -> Option<Target> {
         if self.lock.active() {
-            return self.lock_hit(location).map(|(surface, origin)| Hit {
-                surface,
-                origin: origin.to_f64(),
-                keyboard: self.lock.surface().cloned(),
-                window: None,
+            return self.lock_hit(location).map(|(surface, origin)| {
+                Target::Client(Hit {
+                    surface,
+                    origin: origin.to_f64(),
+                    keyboard: self.lock.surface().cloned(),
+                    window: None,
+                })
             });
         }
         if let Some(window) = self.fullscreen_window() {
             if let Some(hit) =
                 self.layer_hit(location, &[Layer::Overlay, Layer::Top, Layer::Bottom])
             {
-                return Some(hit);
+                return Some(Target::Client(hit));
             }
             for window in self.fullscreen_scene_windows(&window) {
+                if let Some(action) = self
+                    .frame_rect(&window)
+                    .and_then(|r| crate::x11_frame::action(r, location))
+                {
+                    return Some(Target::Frame(window, action));
+                }
                 let Some(origin) = self
                     .space
                     .element_location(&window)
@@ -266,20 +285,26 @@ impl Server {
                 if let Some((surface, offset)) =
                     window.surface_under(location - origin.to_f64(), WindowSurfaceType::ALL)
                 {
-                    return Some(Hit {
+                    return Some(Target::Client(Hit {
                         surface,
                         origin: (origin + offset).to_f64(),
                         keyboard: window.toplevel().map(|top| top.wl_surface().clone()),
                         window: Some(window),
-                    });
+                    }));
                 }
             }
             return None;
         }
         if let Some(hit) = self.layer_hit(location, &[Layer::Overlay, Layer::Top]) {
-            return Some(hit);
+            return Some(Target::Client(hit));
         }
         for window in self.space.elements().rev() {
+            if let Some(action) = self
+                .frame_rect(window)
+                .and_then(|r| crate::x11_frame::action(r, location))
+            {
+                return Some(Target::Frame(window.clone(), action));
+            }
             let Some(origin) = self
                 .space
                 .element_location(window)
@@ -298,15 +323,16 @@ impl Server {
             if let Some((surface, offset)) =
                 window.surface_under(location - origin.to_f64(), surface_type)
             {
-                return Some(Hit {
+                return Some(Target::Client(Hit {
                     surface,
                     origin: (origin + offset).to_f64(),
                     keyboard: window.toplevel().map(|top| top.wl_surface().clone()),
                     window: Some(window.clone()),
-                });
+                }));
             }
         }
         self.layer_hit(location, &[Layer::Bottom, Layer::Background])
+            .map(Target::Client)
     }
     pub(crate) fn motion(&mut self, location: Point<f64, Logical>, time: u32) {
         let Some(location) = self.constrain_motion(location) else {
@@ -314,7 +340,10 @@ impl Server {
         };
         let pointer = self.seat.get_pointer().expect("registered nested pointer");
         if let Some(drag) = self.drag.clone() {
-            if pointer.is_grabbed() && drag.window().alive() {
+            if (pointer.is_grabbed() || self.frame_press.is_some())
+                && drag.window().alive()
+                && !self.lock.active()
+            {
                 match drag {
                     Drag::Move {
                         window,
@@ -338,7 +367,13 @@ impl Server {
                                 / f64::from(old.size.w.max(1)))
                             .clamp(0., 1.);
                             let x = location.x - anchor * f64::from(w);
-                            let y = location.y - (start.y - f64::from(old.loc.y)).clamp(0., 32.);
+                            let frame = if self.frame_press.is_some() {
+                                crate::x11_frame::HEIGHT as f64
+                            } else {
+                                0.
+                            };
+                            let y =
+                                location.y - (start.y - f64::from(old.loc.y)).clamp(-frame, 32.);
                             target = (x.round() as i32, y.round() as i32).into();
                             entry.floating.loc = target;
                             entry.restoring_floating = true;
@@ -350,13 +385,15 @@ impl Server {
                                 restore_from: None,
                             });
                         }
+                        let frame = self.frame_height(&window);
                         let at = (
                             target
                                 .x
                                 .clamp(zone.loc.x, zone.loc.x + zone.size.w.max(1) - 1),
-                            target
-                                .y
-                                .clamp(zone.loc.y, zone.loc.y + zone.size.h.max(1) - 1),
+                            target.y.clamp(
+                                zone.loc.y + frame.min(zone.size.h.max(1) - 1),
+                                zone.loc.y + zone.size.h.max(1) - 1,
+                            ),
                         );
                         self.space.map_element(window.clone(), at, true);
                         let floating_size = if let Some(entry) =
@@ -425,7 +462,11 @@ impl Server {
             }
         }
         self.update_fullscreen_edges(location);
-        let hit = self.hit(location).map(|hit| (hit.surface, hit.origin));
+        let hit = if self.frame_press.is_some() && !self.lock.active() {
+            None
+        } else {
+            self.hit(location).map(|hit| (hit.surface, hit.origin))
+        };
         pointer.motion(
             self,
             hit,
@@ -484,7 +525,60 @@ impl Server {
 
         let pointer = self.seat.get_pointer().expect("registered nested pointer");
         let serial = SERIAL_COUNTER.next_serial();
+        if state == ButtonState::Released && self.frame_buttons.remove(&button) {
+            if button != 0x110 {
+                return;
+            }
+            let Some((window, pressed)) = self.frame_press.take() else {
+                return;
+            };
+            if !self.lock.active() && window.alive() {
+                if pressed == FrameAction::Move {
+                    self.complete_drag();
+                } else if matches!(self.target(pointer.current_location()), Some(Target::Frame(w, action)) if w == window && action == pressed)
+                {
+                    match pressed {
+                        FrameAction::Close => self.close_window(&window),
+                        FrameAction::Minimize => self.minimize(&window),
+                        FrameAction::Maximize => {
+                            let next = if self.placement(&window) == Some(Placement::Maximized) {
+                                Placement::Floating
+                            } else {
+                                Placement::Maximized
+                            };
+                            self.place(&window, next);
+                        }
+                        FrameAction::Move => {}
+                    }
+                }
+            } else {
+                self.finish_drag();
+            }
+            self.motion(pointer.current_location(), time);
+            return;
+        }
+        if self.frame_press.is_some() && !self.lock.active() && state == ButtonState::Pressed {
+            self.frame_buttons.insert(button);
+            return;
+        }
         if state == ButtonState::Pressed && !pointer.is_grabbed() {
+            if let Some(Target::Frame(window, action)) = self.target(pointer.current_location()) {
+                self.dismiss_shell_popovers(None);
+                self.focus_window(&window);
+                self.frame_buttons.insert(button);
+                if button == 0x110 {
+                    self.frame_press = Some((window.clone(), action));
+                    if action == FrameAction::Move
+                        && self.tiled_rect(&window).is_none()
+                        && let Some(rect) = self.space.element_geometry(&window)
+                    {
+                        self.start_move(window, pointer.current_location(), rect);
+                    }
+                    self.motion(pointer.current_location(), time);
+                }
+                return;
+            }
+
             let hit = self.hit(pointer.current_location());
             self.dismiss_shell_popovers(hit.as_ref());
             if let Some(hit) = hit {

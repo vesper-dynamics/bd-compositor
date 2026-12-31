@@ -124,6 +124,11 @@ impl Server {
         rect: Rectangle<i32, Logical>,
         tiled: bool,
     ) {
+        let rect = if tiled || next != Placement::Floating {
+            crate::x11_frame::inner(rect, self.frame_height(window))
+        } else {
+            rect
+        };
         let stacking: Vec<_> = self.space.elements().cloned().collect();
         let Some(entry) = self.windows.iter().find(|entry| &entry.window == window) else {
             return;

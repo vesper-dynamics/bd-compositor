@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 if [[ "${1:-}" != --isolated ]]; then
-    for tool in vlc ffmpeg kwin_wayland dbus-daemon busctl xdotool python3 unshare mount; do
+    for tool in vlc ffmpeg kwin_wayland dbus-daemon busctl xdotool python3 unshare mount xmessage xprop; do
         command -v "$tool" >/dev/null || { echo "Missing optional dependency: $tool" >&2; exit 2; }
     done
     cargo build --locked --bin bd-compositor
@@ -166,6 +166,57 @@ key("key","F11")
 wait(lambda:not req()["fullscreen_active"],"VLC F11 leaves fullscreen")
 wait(lambda:req()["windows"][0]["committed_geometry"]==original,"VLC restores prior floating rectangle")
 print("PASS actual VLC restores its floating window")
+def current():
+    return next(window for window in req()["windows"] if window["id"]==ident)
+def button(shift):
+    r=current()["committed_geometry"]
+    click(r["x"]+r["width"]-shift,r["y"]+15)
+def place(name):
+    return wait(lambda:(r if (r:=current())["placement"]==name else None),name)
+button(45)
+placed=place("maximized")
+wait(lambda:current()["committed_geometry"]==state["work_area"],"maximized outer rectangle")
+shot("vlc-titlebar-maximized")
+button(45)
+place("floating")
+wait(lambda:current()["committed_geometry"]==original,"maximize restore floating")
+r=current()["committed_geometry"]
+drag=(r["x"]+r["width"]/3,r["y"]+15,1,state["output_height"]/2)
+subprocess.run([os.environ["INPUT"],"drag",str(drag[0]+offset[0]),str(drag[1]+offset[1]),str(drag[2]+offset[0]),str(drag[3]+offset[1])],env=host,check=True,timeout=4)
+place("left")
+wait(lambda:current()["committed_geometry"]["width"]==state["work_area"]["width"]//2,"snap outer rectangle")
+shot("vlc-titlebar-snapped")
+r=current()["committed_geometry"]
+drag=(r["x"]+r["width"]/3,r["y"]+15,state["output_width"]/2,state["output_height"]/2)
+subprocess.run([os.environ["INPUT"],"drag",str(drag[0]+offset[0]),str(drag[1]+offset[1]),str(drag[2]+offset[0]),str(drag[3]+offset[1])],env=host,check=True,timeout=4)
+place("floating")
+wait(lambda:current()["committed_geometry"]["width"]==original["width"] and current()["committed_geometry"]["height"]==original["height"],"drag restores floating size")
+button(75)
+wait(lambda:current()["minimized"],"VLC minimize")
+req("activate",id=ident)
+wait(lambda:not current()["minimized"],"VLC restore")
+button(15)
+wait(lambda:not req()["windows"],"VLC close via visible titlebar")
+print("PASS actual VLC titlebar maximize/restore, snap drag/restore, minimize/activate and close")
+fixture=subprocess.Popen(["xmessage","-geometry","460x240","Ordinary X11 test"])
+try:
+    ordinary=wait(lambda:(s["windows"][0] if (s:=req())["windows"] else None),"ordinary X11")
+    ident=ordinary["id"]
+    geo=ordinary["committed_geometry"]
+    xid=subprocess.check_output(["xdotool","search","--name","xmessage"],text=True).splitlines()[0]
+    real=subprocess.check_output(["xdotool","getwindowgeometry","--shell",xid],text=True)
+    data=dict(line.split("=") for line in real.splitlines() if "=" in line)
+    assert geo["height"]==int(data["HEIGHT"])+30,(geo,data)
+    subprocess.run(["xprop","-id",xid,"-f","_MOTIF_WM_HINTS","32c","-set","_MOTIF_WM_HINTS","2, 0, 0, 0, 0"],check=True,timeout=3)
+    wait(lambda:current()["committed_geometry"]["height"]==int(data["HEIGHT"]),"Motif opt-out no titlebar")
+    subprocess.run(["xprop","-id",xid,"-f","_MOTIF_WM_HINTS","32c","-set","_MOTIF_WM_HINTS","2, 0, 1, 0, 0"],check=True,timeout=3)
+    wait(lambda:current()["committed_geometry"]["height"]==geo["height"],"Motif opt-in")
+    button(15)
+    wait(lambda:fixture.poll() is not None,"ordinary close")
+    print("PASS ordinary X11 titlebar geometry, Motif opt-out, and close")
+finally:
+    if fixture.poll() is None: fixture.terminate()
+
 PY
 INNER
-env -i PATH=/usr/bin:/bin USER=fixture HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen TMPROOT="$tmp" LOGS="$logs" COMP="$root/target/debug/bd-compositor" DESKTOP="$root/../bd-desktop/target/debug/bd-desktop" CAPTURE="$root/../bd-desktop/target/debug/examples/appearance-capture" INPUT="$root/../bd-desktop/target/debug/examples/overview-input" timeout -k 2s 40s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh" 2>"$tmp/session.log"
+env -i PATH=/usr/bin:/bin USER=fixture HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen TMPROOT="$tmp" LOGS="$logs" COMP="$root/target/debug/bd-compositor" DESKTOP="$root/../bd-desktop/target/debug/bd-desktop" CAPTURE="$root/../bd-desktop/target/debug/examples/appearance-capture" INPUT="$root/../bd-desktop/target/debug/examples/overview-input" timeout -k 2s 70s "$root/../baby-dragon/scripts/private-bus" bash "$tmp/inner.sh" 2>"$tmp/session.log"

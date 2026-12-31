@@ -211,3 +211,30 @@ opened and retained fullscreen, outside click closed it and hid the anchor,
 and prior floating geometry was restored. X11 compositor-managed titlebar
 and window action buttons remain a separate decoration gap. Physical native
 GPU/video acceleration and VLC's own fullscreen controls remain unverified.
+
+## 2026-12-31 · Legacy X11 window controls
+
+Ordinary X11 clients requesting WM decorations now receive a small
+compositor-owned title strip with close, maximize/restore, minimize and
+a dependable drag region. Motif opt-out, override-redirect, fullscreen,
+and menu/tooltip-like windows receive no duplicate strip. The title
+strip is deliberately minimal: no font dependency or title text yet.
+Space and X11 retain client geometry; snap, grid, maximize and control
+snapshots use the outer rectangle (including 30 logical pixels for the
+strip). Decoration pointer presses/releases are intercepted independently
+of client pointer grabs and the existing drag/snap mechanics are reused.
+This is not a complete X11 decoration protocol implementation: Smithay
+does not publicly expose EWMH frame extents, and its Motif cache does not
+reset on property deletion; explicit changed Motif hints are supported.
+
+Strict native checks passed (59 unit/protocol, four CLI; two opt-in
+lock probes ignored). The private actual VLC regression exercised
+windowed video, F11 full output and edge overlays, then used actual
+pointer events on the visible strip to maximize/restore, drag to snap
+and restore floating size, minimize/activate, and close VLC. A second
+ordinary X11 xmessage confirmed client/outer height, explicit Motif
+opt-out/opt-in, and actual close. Existing private xwayland-smoke
+passed client-size grid tiling/restore, keyboard focus, minimize/restore,
+workspace switching, foreign-toplevel closure and lock/socket cleanup.
+Physical native hardware remains untested. No runtime overlay, package
+or published source was modified by this checkpoint.

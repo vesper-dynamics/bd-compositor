@@ -280,7 +280,11 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
                 server
                     .space
                     .element_geometry(&entry.window)
-                    .or(Some(entry.floating))
+                    .map(|r| crate::x11_frame::outer(r, server.frame_height(&entry.window)))
+                    .or(Some(crate::x11_frame::outer(
+                        entry.floating,
+                        server.frame_height(&entry.window),
+                    )))
             };
             Some(WindowState {
                 id: handle.identifier(),
@@ -301,6 +305,7 @@ fn request(server: &mut Server, expected: &str, data: &[u8]) -> Response {
                 committed_geometry: server
                     .space
                     .element_geometry(&entry.window)
+                    .map(|r| crate::x11_frame::outer(r, server.frame_height(&entry.window)))
                     .filter(|r| r.size.w > 0 && r.size.h > 0)
                     .map(Into::into),
                 geometry: rect

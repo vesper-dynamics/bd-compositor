@@ -35,6 +35,7 @@ mod tiling;
 mod toplevels;
 mod window_state;
 mod workspaces;
+mod x11_frame;
 mod xwayland;
 
 #[cfg(test)]

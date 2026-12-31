@@ -4,7 +4,8 @@ use smithay::{
     backend::renderer::{
         Color32F, Frame, Renderer,
         element::{
-            AsRenderElements, Kind,
+            AsRenderElements, Id, Kind,
+            solid::SolidColorRenderElement,
             surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             utils::CropRenderElement,
         },
@@ -19,6 +20,13 @@ use smithay::{
     wayland::seat::WaylandFocus,
 };
 use std::time::Duration;
+
+type SurfaceElement = WaylandSurfaceRenderElement<GlesRenderer>;
+smithay::render_elements! {
+    SceneElement<=GlesRenderer>;
+    Surface=CropRenderElement<SurfaceElement>,
+    Decoration=SolidColorRenderElement,
+}
 
 pub(crate) struct SceneOptions<'a> {
     pub transform: Transform,
@@ -62,17 +70,47 @@ pub(crate) fn render(
         draw_render_elements(&mut frame, scale, &elements, &[damage])?;
         return Ok(frame.finish()?);
     }
-    type SurfaceElement = WaylandSurfaceRenderElement<GlesRenderer>;
-    let mut elements: Vec<CropRenderElement<SurfaceElement>> = Vec::new();
+    let mut elements: Vec<SceneElement> = Vec::new();
     let crop = |elements: Vec<SurfaceElement>, rect: Rectangle<i32, Physical>| {
         elements
             .into_iter()
             .filter_map(move |element| CropRenderElement::from_element(element, scale, rect))
+            .map(SceneElement::Surface)
     };
     for placed in crate::scene_layout::roots(server) {
         let location = placed.origin.to_physical_precise_round(scale);
         match placed.root {
             crate::scene_layout::SceneRoot::Window(window) => {
+                if let Some(bar) = server.frame_rect(&window) {
+                    let active = server.focused_window().as_ref() == Some(&window);
+                    let maximized = server.placement(&window)
+                        == Some(crate::window_state::Placement::Maximized);
+                    let mut solid = |rect: Rectangle<i32, Logical>, color: Color32F| {
+                        if let Some(rect) =
+                            rect.to_physical_precise_round(scale).intersection(damage)
+                        {
+                            elements.push(SceneElement::Decoration(SolidColorRenderElement::new(
+                                Id::new(),
+                                rect,
+                                0usize,
+                                color,
+                                Kind::Unspecified,
+                            )));
+                        }
+                    };
+                    for icon in crate::x11_frame::glyphs(bar, maximized) {
+                        solid(icon, Color32F::new(0.83, 0.83, 0.87, 1.));
+                    }
+                    solid(
+                        bar,
+                        if active {
+                            Color32F::new(0.16, 0.15, 0.20, 1.)
+                        } else {
+                            Color32F::new(0.10, 0.10, 0.13, 1.)
+                        },
+                    );
+                }
+
                 if let Some(tile) = server.tiled_rect(&window)
                     && let Some(root) = window.wl_surface()
                 {

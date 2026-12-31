@@ -44,7 +44,7 @@ impl LayoutPolicy {
     }
 }
 type SizeLimits = (Size<i32, Logical>, Size<i32, Logical>);
-fn size_limits(window: &Window) -> SizeLimits {
+fn size_limits(window: &Window, frame: i32) -> SizeLimits {
     if let Some(top) = window.toplevel() {
         with_states(top.wl_surface(), |states| {
             let mut cached = states.cached_state.get::<SurfaceCachedState>();
@@ -52,10 +52,13 @@ fn size_limits(window: &Window) -> SizeLimits {
             (current.min_size, current.max_size)
         })
     } else if let Some(x11) = window.x11_surface() {
-        (
-            x11.min_size().unwrap_or_default(),
-            x11.max_size().unwrap_or_default(),
-        )
+        let mut min = x11.min_size().unwrap_or_default();
+        let mut max = x11.max_size().unwrap_or_default();
+        min.h = min.h.max(1) + frame;
+        if max.h > 0 {
+            max.h += frame;
+        }
+        (min, max)
     } else {
         (Size::default(), Size::default())
     }
@@ -173,7 +176,7 @@ impl Server {
         let limits: Vec<_> = windows
             .iter()
             .filter(|(_, placement, _)| *placement != Placement::Fullscreen)
-            .map(|(window, _, _)| size_limits(window))
+            .map(|(window, _, _)| size_limits(window, self.frame_height(window)))
             .collect();
         let mut slots = compatible_slots(policy, work, &limits).into_iter();
         for (window, placement, previous) in windows {
@@ -187,7 +190,8 @@ impl Server {
                     self.remember_floating(&window);
                 }
                 let changed = previous != Some(rect)
-                    || self.space.element_location(&window) != Some(rect.loc);
+                    || self.space.element_location(&window)
+                        != Some(crate::x11_frame::inner(rect, self.frame_height(&window)).loc);
                 if let Some(entry) = self.windows.iter_mut().find(|entry| entry.window == window) {
                     entry.tile = Some(rect);
                 }
