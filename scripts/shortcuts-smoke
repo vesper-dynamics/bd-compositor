@@ -41,4 +41,4 @@ if command -v wayland-info >/dev/null; then
 fi
 echo "PASS private nested startup with custom Alt+X close binding and no clients"
 INNER
-env -i PATH=/usr/bin:/bin HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=offscreen APP="$root/target/debug/bd-compositor" TMPROOT="$tmp" timeout -k 2 20 dbus-run-session -- bash "$tmp/check.sh" || { cat "$tmp"/{host,comp}.log;exit 1; }
+env -i PATH=/usr/bin:/bin HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json QT_QPA_PLATFORM=offscreen APP="$root/target/debug/bd-compositor" TMPROOT="$tmp" timeout -k 2 20 dbus-run-session -- bash "$tmp/check.sh" || { cat "$tmp"/{host,comp}.log;exit 1; }
