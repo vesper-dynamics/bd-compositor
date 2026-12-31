@@ -3,10 +3,9 @@ use crate::server::Server;
 use smithay::backend::renderer::utils::with_renderer_surface_state;
 use std::{
     collections::BTreeMap,
-    fs::OpenOptions,
     os::{fd::AsFd, unix::net::UnixStream},
     sync::mpsc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use wayland_client::{
     Connection, Dispatch, QueueHandle, delegate_noop,
@@ -130,22 +129,7 @@ fn exercise(scale_text: &str, expected: u32, logical: (i32, i32)) {
         root.commit();
         queue.roundtrip(&mut state).unwrap();
         assert_eq!(state.scales, [expected]);
-        let path = std::env::temp_dir().join(format!(
-            "bd-scale-fixture-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .unwrap();
-        std::fs::remove_file(path).unwrap();
-        file.set_len(240 * 160 * 4).unwrap();
+        let file = crate::shm_fixture::file(240 * 160 * 4);
         let pool = shm.create_pool(file.as_fd(), 240 * 160 * 4, &qh, ());
         let buffer = pool.create_buffer(0, 240, 160, 240 * 4, wl_shm::Format::Xrgb8888, &qh, ());
         pool.destroy();

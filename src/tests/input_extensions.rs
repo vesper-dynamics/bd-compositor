@@ -247,19 +247,7 @@ impl Fixture {
         base.commit();
         queue.roundtrip(&mut state).unwrap();
         assert!(state.configured);
-        let path = std::env::temp_dir().join(format!(
-            "bd-input-ext-{}-{:?}-{id}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .unwrap();
-        std::fs::remove_file(path).unwrap();
-        file.set_len(100 * 100 * 4).unwrap();
+        let file = crate::shm_fixture::file(100 * 100 * 4);
         let pool = shm.create_pool(file.as_fd(), 100 * 100 * 4, &h, ());
         let buffer = pool.create_buffer(0, 100, 100, 400, wl_shm::Format::Argb8888, &h, ());
         if mapped {

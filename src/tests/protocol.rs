@@ -243,19 +243,7 @@ fn announces_globals_and_configures_toplevel_and_panel() {
             state.foreign_title.is_none(),
             "unmapped windows must not be listed"
         );
-        let path = std::env::temp_dir().join(format!(
-            "bd-fixture-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .unwrap();
-        std::fs::remove_file(&path).unwrap();
-        file.set_len(400 * 300 * 4).unwrap();
+        let file = crate::shm_fixture::file(400 * 300 * 4);
         let pool = shm.create_pool(file.as_fd(), 400 * 300 * 4, &qh, ());
         let buffer = pool.create_buffer(0, 400, 300, 400 * 4, wl_shm::Format::Argb8888, &qh, ());
         base.attach(Some(&buffer), 0, 0);
@@ -512,19 +500,7 @@ fn foreign_observer_removes_closed_window(abrupt: bool) {
         base.commit();
         queue.roundtrip(&mut state).unwrap();
         assert!(state.xdg_configured);
-        let path = std::env::temp_dir().join(format!(
-            "bd-close-fixture-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .unwrap();
-        std::fs::remove_file(path).unwrap();
-        file.set_len(64 * 64 * 4).unwrap();
+        let file = crate::shm_fixture::file(64 * 64 * 4);
         let pool = shm.create_pool(file.as_fd(), 64 * 64 * 4, &qh, ());
         let buffer = pool.create_buffer(0, 64, 64, 64 * 4, wl_shm::Format::Argb8888, &qh, ());
         base.attach(Some(&buffer), 0, 0);

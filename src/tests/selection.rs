@@ -8,7 +8,7 @@ use std::{
     io::{Read, Write},
     os::{fd::AsFd, unix::net::UnixStream},
     sync::mpsc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
@@ -237,22 +237,7 @@ impl Peer {
         surface.commit();
         queue.roundtrip(&mut state).unwrap();
         assert!(state.xdg_configured);
-        let path = std::env::temp_dir().join(format!(
-            "bd-selection-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let file = File::options()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .unwrap();
-        std::fs::remove_file(path).unwrap();
-        file.set_len(100 * 100 * 4).unwrap();
+        let file = crate::shm_fixture::file(100 * 100 * 4);
         let pool = shm.create_pool(file.as_fd(), 100 * 100 * 4, &qh, ());
         let buffer = pool.create_buffer(0, 100, 100, 400, wl_shm::Format::Argb8888, &qh, ());
         surface.attach(Some(&buffer), 0, 0);

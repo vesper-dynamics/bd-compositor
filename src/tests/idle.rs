@@ -3,10 +3,9 @@
 use crate::server::Server;
 use std::{
     collections::BTreeMap,
-    fs::OpenOptions,
     os::{fd::AsFd, unix::net::UnixStream},
     sync::mpsc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
@@ -170,23 +169,8 @@ impl Fixture {
         let top = xdg.get_toplevel(&qh, ());
         surface.commit();
         self.sync();
-        let path = std::env::temp_dir().join(format!(
-            "bd-idle-fixture-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .unwrap();
-        std::fs::remove_file(path).unwrap();
         let length = width * height * 4;
-        file.set_len(length as u64).unwrap();
+        let file = crate::shm_fixture::file(length as u64);
         let pool = self.shm.create_pool(file.as_fd(), length, &qh, ());
         let buffer = pool.create_buffer(
             0,

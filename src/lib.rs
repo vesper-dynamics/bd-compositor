@@ -41,6 +41,9 @@ mod xwayland;
 #[cfg(test)]
 #[path = "tests/protocol.rs"]
 mod protocol_test;
+#[cfg(test)]
+#[path = "tests/shm.rs"]
+mod shm_fixture;
 
 #[cfg(test)]
 #[path = "tests/selection.rs"]
