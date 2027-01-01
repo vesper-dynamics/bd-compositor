@@ -2,17 +2,61 @@
 //! Never acquire during a session lock or popup/keyboard grab; restore the
 //! remembered workspace window when the last exclusive surface disappears.
 use crate::server::Server;
-use smithay::utils::IsAlive;
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     desktop::layer_map_for_output,
-    utils::SERIAL_COUNTER,
-    wayland::shell::wlr_layer::{KeyboardInteractivity, Layer},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::{IsAlive, SERIAL_COUNTER},
+    wayland::{
+        compositor::{SurfaceAttributes, with_states},
+        shell::wlr_layer::{KeyboardInteractivity, Layer},
+    },
 };
+use std::time::Duration;
+/// How long a popover may take to leave before it is closed outright.
+const LEAVE: Duration = Duration::from_millis(500);
+
+/// A surface that gave up all pointer input is on its way out.
+fn takes_no_input(surface: &WlSurface) -> bool {
+    with_states(surface, |states| {
+        states
+            .cached_state
+            .get::<SurfaceAttributes>()
+            .current()
+            .input_region
+            .as_ref()
+            .is_some_and(|region| region.rects.is_empty())
+    })
+}
+
 impl Server {
+    /// Whether this popover was asked to leave, or is already leaving. The
+    /// keyboard belongs to what is underneath from that moment.
+    fn is_leaving(&self, surface: &WlSurface) -> bool {
+        self.leaving.iter().any(|(known, _)| known == surface) || takes_no_input(surface)
+    }
+
+    /// Forget popovers that are leaving by themselves; close those that are not.
+    fn settle_leaving(&mut self) {
+        let map = layer_map_for_output(&self.output);
+        self.leaving.retain(|(surface, since)| {
+            if !surface.alive() || takes_no_input(surface) {
+                return false;
+            }
+            if since.elapsed() < LEAVE {
+                return true;
+            }
+            if let Some(layer) = map.layers().find(|layer| layer.wl_surface() == surface) {
+                layer.layer_surface().send_close();
+            }
+            false
+        });
+    }
+
     pub(crate) fn exclusive_focus_active(&self) -> bool {
         self.exclusive_layer_focus.as_ref().is_some_and(|surface| {
             surface.alive()
+                && !self.is_leaving(surface)
                 && with_renderer_surface_state(surface, |s| s.buffer().is_some()).unwrap_or(false)
         })
     }
@@ -26,6 +70,7 @@ impl Server {
     }
 
     pub(crate) fn refresh_layer_focus(&mut self) {
+        self.settle_leaving();
         if self.lock.active() {
             self.exclusive_layer_focus = None;
             return;
@@ -52,6 +97,7 @@ impl Server {
                 .filter(|layer| {
                     layer.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive
                 })
+                .filter(|layer| !self.is_leaving(layer.wl_surface()))
                 .filter(|layer| {
                     with_renderer_surface_state(layer.wl_surface(), |s| s.buffer().is_some())
                         .unwrap_or(false)

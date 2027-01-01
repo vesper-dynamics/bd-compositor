@@ -15,6 +15,8 @@ Updated 2026-12-31.
   first and can be cancelled.
 - A window opened by the owner of an open shell popover appears in its place and
   can be moved by the press still held (`own_popover`, `valid_drag`).
+- A click elsewhere takes the keyboard from the shell's popovers, which then animate
+  out themselves; after half a second they are closed (`src/layer_focus.rs`).
 - Answers `desktop.health` and `desktop.layout` for bd-bridge (`src/bridge.rs`),
   apart from the shell's control channel.
 - Locking uses `swaylock` with `--secure-lock on`, native only.

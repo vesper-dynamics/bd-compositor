@@ -75,6 +75,8 @@ pub struct Server {
     pub(crate) overview_requested: bool,
     pub(crate) launcher_requested: bool,
     pub(crate) exclusive_layer_focus: Option<WlSurface>,
+    /// Popovers asked to leave, and since when.
+    pub(crate) leaving: Vec<(WlSurface, std::time::Instant)>,
     pub(crate) workspace_focus: [Option<Window>; 4],
     pub(crate) show_desktop_saved: [Vec<String>; 4],
     #[cfg(feature = "drm")]
@@ -201,6 +203,7 @@ impl Server {
             overview_requested: false,
             launcher_requested: false,
             exclusive_layer_focus: None,
+            leaving: Vec::new(),
             workspace_focus: Default::default(),
             show_desktop_saved: Default::default(),
             #[cfg(feature = "drm")]

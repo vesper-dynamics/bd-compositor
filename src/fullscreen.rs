@@ -108,6 +108,16 @@ pub(crate) fn shell_popover(namespace: &str) -> bool {
             | "org.babydragon.overview"
     )
 }
+/// Shell popovers that close themselves once they lose the keyboard.
+pub(crate) fn leaves_by_itself(namespace: &str) -> bool {
+    matches!(
+        namespace,
+        "org.babydragon.status"
+            | "org.babydragon.calendar"
+            | "org.babydragon.notifications"
+            | "org.babydragon.launcher"
+    )
+}
 pub(crate) fn shell_anchor(namespace: &str) -> bool {
     matches!(
         namespace,

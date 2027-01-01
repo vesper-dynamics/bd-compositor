@@ -14,7 +14,7 @@ use smithay::{
         keyboard::{FilterResult, keysyms},
         pointer::{AxisFrame, ButtonEvent, MotionEvent},
     },
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Serial, Size},
     wayland::{
         compositor::{get_parent, with_states},
@@ -517,7 +517,7 @@ impl Server {
     /// pointer press lands outside it and its anchor surfaces. Use the actual
     /// input hit, not a bounding box (transparent gaps are ordinary desktop).
     /// The clicked target still receives its original button event.
-    fn dismiss_shell_popovers(&self, hit: Option<&Hit>) {
+    fn dismiss_shell_popovers(&mut self, hit: Option<&Hit>) {
         if self.lock.active()
             || self.popup_grab.is_some()
             || self.data_drag.is_some()
@@ -545,9 +545,27 @@ impl Server {
             )
             .unwrap_or(false)
             {
-                layer.layer_surface().send_close();
+                // The shell's own popovers animate out when they lose the
+                // keyboard. Any other can only be closed outright.
+                let surface = layer.wl_surface();
+                if self.exclusive_layer_focus.as_ref() == Some(surface)
+                    && map.layers().any(|anchor| {
+                        shell_anchor(anchor.namespace())
+                            && anchor.wl_surface().client() == surface.client()
+                    })
+                    && crate::fullscreen::leaves_by_itself(layer.namespace())
+                {
+                    if !self.leaving.iter().any(|(known, _)| known == surface) {
+                        self.leaving
+                            .push((surface.clone(), std::time::Instant::now()));
+                    }
+                } else {
+                    layer.layer_surface().send_close();
+                }
             }
         }
+        drop(map);
+        self.refresh_layer_focus();
     }
 
     pub(crate) fn button(&mut self, button: u32, state: ButtonState, time: u32) {
