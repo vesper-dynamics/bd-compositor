@@ -5,6 +5,7 @@ mod guard;
 mod input_config;
 mod locker;
 mod modes;
+mod refusal;
 mod scanout;
 mod session;
 
@@ -198,13 +199,16 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         frame_interval,
         pending_since: None,
         blank_lock_pending: false,
+        refusal: Default::default(),
         buttons: Default::default(),
     };
     let handle = event_loop.handle();
     handle.insert_source(notifier, |event, _, state| match event {
-        SessionEvent::PauseSession if state.active => state.pause(),
+        SessionEvent::PauseSession => state.pause(),
         SessionEvent::ActivateSession if !state.active => {
-            if let Err(error) = state.resume() {
+            if let Err(error) = state.resume()
+                && !state.screen_refused(error.as_ref())
+            {
                 state.fail(error);
             }
         }
@@ -384,6 +388,9 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 shell_restart.describe(&shell_child),
                 shell_restart.restarts,
             );
+            if let Some(error) = runtime.refusal.unexplained(Instant::now()) {
+                return Err(error.to_owned().into());
+            }
             if runtime.active && runtime.session.is_active() {
                 locker.tick(&mut runtime.server);
                 runtime
@@ -392,14 +399,19 @@ pub fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(kind) = runtime.server.pending_launch.take() {
                     children.handle(&mut runtime.server, socket, kind);
                 }
-                if !runtime.scanout.pending {
+                if !runtime.scanout.pending && !runtime.refusal.waiting() {
                     runtime
                         .server
                         .capture_pending(&mut runtime.scanout.renderer);
                     let blank = runtime.server.lock.awaiting_presentation();
-                    runtime.scanout.draw(&runtime.server)?;
-                    runtime.blank_lock_pending = blank;
-                    runtime.pending_since = Some(Instant::now());
+                    match runtime.scanout.draw(&runtime.server) {
+                        Ok(()) => {
+                            runtime.blank_lock_pending = blank;
+                            runtime.pending_since = Some(Instant::now());
+                        }
+                        Err(error) if runtime.screen_refused(error.as_ref()) => {}
+                        Err(error) => return Err(error),
+                    }
                 } else if runtime
                     .pending_since
                     .is_some_and(|start| start.elapsed() > Duration::from_secs(3))

@@ -21,7 +21,9 @@ Updated 2026-12-31.
 
 ## Broken or untested
 
-- Native lock, VT switching, suspend, VRR and GPU reset are untested on hardware.
+- Native lock, suspend, VRR and GPU reset are untested on hardware.
+- Switching consoles ended the session on 2026-12-31. A refused frame is now dropped
+  until the switch arrives (`src/native/refusal.rs`); it remains unverified on hardware.
 - One output only. Native scaling and scaled XWayland are refused.
 - X11 title strips show no title. X11 and Wayland do not share a clipboard.
 - Apps start near the top left, which is far away on an ultrawide screen.

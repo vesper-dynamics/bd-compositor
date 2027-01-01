@@ -23,6 +23,7 @@ pub(super) struct Runtime {
     pub(super) frame_interval: Duration,
     pub(super) pending_since: Option<Instant>,
     pub(super) blank_lock_pending: bool,
+    pub(super) refusal: super::refusal::Refusal,
     pub(super) buttons: std::collections::BTreeSet<u32>,
 }
 impl Runtime {
@@ -30,7 +31,21 @@ impl Runtime {
         self.error = Some(error.to_string());
         self.stop = true;
     }
+    /// Drop the frame if another console took the screen; false for any other error.
+    pub(super) fn screen_refused(&mut self, error: &(dyn std::error::Error + 'static)) -> bool {
+        if !super::refusal::refused(error) {
+            return false;
+        }
+        self.refusal.note(error, Instant::now());
+        true
+    }
     pub(super) fn pause(&mut self) {
+        self.refusal.settle();
+        if !self.active {
+            // A return to this console was itself interrupted.
+            self.scanout.pause();
+            return;
+        }
         self.active = false;
         self.server.idle.set_output_active(false);
         self.server.suspend_pointer_extensions(true);
@@ -105,6 +120,7 @@ impl Runtime {
         self.scanout.resume()?;
         self.input.resume().map_err(|_| "libinput resume failed")?;
         self.active = true;
+        self.refusal.settle();
         self.server.idle.set_output_active(true);
         self.server.suspend_pointer_extensions(false);
         Ok(())
