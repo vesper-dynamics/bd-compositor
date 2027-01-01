@@ -1017,9 +1017,10 @@ mod configurable_tests {
             alt: true,
             ..Default::default()
         };
+        let ctrl_alt = ModifiersState { ctrl: true, ..alt };
         let default = crate::launch::LaunchConfig::default();
         assert!(configured_shortcut(&default, &logo, keysyms::KEY_space).is_none());
-        assert!(configured_shortcut(&default, &logo, keysyms::KEY_Return).is_none());
+        assert!(configured_shortcut(&default, &ctrl_alt, keysyms::KEY_t).is_none());
         assert!(matches!(
             configured_shortcut(&default, &logo, keysyms::KEY_q),
             Some(Shortcut::Close)
@@ -1054,7 +1055,7 @@ mod configurable_tests {
             Some(Shortcut::Launch(crate::launch::LaunchKind::Launcher))
         ));
         assert!(matches!(
-            configured_shortcut(&config, &logo, keysyms::KEY_Return),
+            configured_shortcut(&config, &ctrl_alt, keysyms::KEY_t),
             Some(Shortcut::Launch(crate::launch::LaunchKind::Terminal))
         ));
         let managed = crate::launch::LaunchConfig::parse(

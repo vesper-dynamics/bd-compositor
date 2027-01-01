@@ -50,7 +50,7 @@ The compositor prints its private Wayland socket name. From another terminal, ru
 - Super+1–4: switch workspace; Super+Shift+1–4: move focused window.
 - Super+Shift+T: toggle current workspace tiling; Super+Shift+W: show/hide the configured shell workspace overview.
 
-These keys belong only to the nested seat; the host compositor may intercept them. With the cooperating desktop shell configured, Super+Space toggles the very same launcher used by the dock Apps button through the private shell control channel. In shell-less usage, optional program configuration enables the standalone Super+Space launcher (a clean close request to the direct child toggles it) and Super+Enter (terminal):
+These keys belong only to the nested seat; the host compositor may intercept them. With the cooperating desktop shell configured, Super+Space toggles the very same launcher used by the dock Apps button through the private shell control channel. In shell-less usage, optional program configuration enables the standalone Super+Space launcher (a clean close request to the direct child toggles it) and Ctrl+Alt+T (terminal):
 
 ```sh
 cargo run --locked -- --nested \
@@ -86,7 +86,7 @@ emulator or over SSH:
 ./target/debug/bd-compositor --drm --terminal-program foot
 ```
 
-Super+Enter starts the configured terminal. Ctrl+Alt+Esc exits; Ctrl+Alt+F1–F12
+Ctrl+Alt+T starts the configured terminal. Ctrl+Alt+Esc exits; Ctrl+Alt+F1–F12
 asks libseat to switch VTs. Switch back to the original Plasma VT after exiting.
 Use `--device /dev/dri/card1 --connector DP-3` to choose an explicitly
 connected output, if needed (names vary by machine). The compositor discovers

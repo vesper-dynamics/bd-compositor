@@ -1,5 +1,5 @@
 //! Compositor-owned, versioned shortcut bindings. Configuration contains only
-//! named actions and exact Super/Alt chords; no executable commands or host
+//! named actions and exact Super, Alt or Ctrl+Alt chords; no executable commands or host
 //! global bindings are read or modified.
 use serde::{Deserialize, Serialize};
 use smithay::{
@@ -63,6 +63,7 @@ const ACTION_VALUES: [Action; 9] = [
 enum Modifier {
     Super,
     Alt,
+    CtrlAlt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,12 +74,13 @@ struct Chord {
 impl Chord {
     fn parse(value: &str) -> Result<Self, String> {
         let (modifier, key) = value
-            .split_once('+')
-            .ok_or("Expected Super+Key or Alt+Key")?;
+            .rsplit_once('+')
+            .ok_or("Expected Super+Key, Alt+Key or Ctrl+Alt+Key")?;
         let modifier = match modifier {
             "Super" => Modifier::Super,
             "Alt" => Modifier::Alt,
-            _ => return Err("Only Super and Alt are configurable modifiers".into()),
+            "Ctrl+Alt" => Modifier::CtrlAlt,
+            _ => return Err("Only Super, Alt and Ctrl+Alt are configurable modifiers".into()),
         };
         let key = match key.as_bytes() {
             [letter @ b'A'..=b'Z'] => u32::from(letter.to_ascii_lowercase()),
@@ -148,7 +150,7 @@ impl Default for Shortcuts {
             bindings: Bindings {
                 close: "Super+Q".into(),
                 launcher: "Super+Space".into(),
-                terminal: "Super+Enter".into(),
+                terminal: "Ctrl+Alt+T".into(),
                 fullscreen: "Super+F".into(),
                 cycle: "Alt+Tab".into(),
                 snap_left: "Super+Left".into(),
@@ -223,27 +225,24 @@ impl Shortcuts {
             "version": 1,
             "defaults": Self::default().wire,
             "actions": ACTIONS,
-            "modifiers": ["Super", "Alt"],
+            "modifiers": ["Super", "Alt", "Ctrl+Alt"],
             "keys": &KEYS[..],
             "reserved": RESERVED,
             "activation": "restart",
         }))
     }
 
-    /// Match exactly one configured chord; Shift, Ctrl, AltGr, level-5 and an
-    /// added Super/Alt suppress configurable shortcuts. Caps/Num Lock are not
+    /// Match exactly one configured chord; Shift, AltGr, level-5 and any
+    /// other added modifier suppress configurable shortcuts. Caps/Num Lock are not
     /// extra chord modifiers. Reserved shortcuts are handled separately.
     pub(crate) fn match_key(&self, modifiers: &ModifiersState, symbol: u32) -> Option<Action> {
-        if modifiers.ctrl
-            || modifiers.shift
-            || modifiers.iso_level3_shift
-            || modifiers.iso_level5_shift
-        {
+        if modifiers.shift || modifiers.iso_level3_shift || modifiers.iso_level5_shift {
             return None;
         }
-        let modifier = match (modifiers.logo, modifiers.alt) {
-            (true, false) => Modifier::Super,
-            (false, true) => Modifier::Alt,
+        let modifier = match (modifiers.logo, modifiers.ctrl, modifiers.alt) {
+            (true, false, false) => Modifier::Super,
+            (false, false, true) => Modifier::Alt,
+            (false, true, true) => Modifier::CtrlAlt,
             _ => return None,
         };
         // XKB may supply the uppercase key with Caps Lock (Shift remains false).
@@ -299,6 +298,9 @@ mod tests {
             "Alt+q",
             "Alt+Super+Q",
             "Super+Ctrl+Q",
+            "Ctrl+Q",
+            "Alt+Ctrl+Q",
+            "Ctrl+Alt+1",
             "Super+ Q",
             "Super+Q;command",
             "Super+",
@@ -398,6 +400,22 @@ mod tests {
             assert_eq!(defaults.match_key(&super_only, reserved), None);
             assert_eq!(defaults.match_key(&alt_only, reserved), None);
         }
+        let ctrl_alt = ModifiersState {
+            ctrl: true,
+            ..alt_only
+        };
+        let t = keysyms::KEY_t;
+        assert_eq!(defaults.match_key(&ctrl_alt, t), Some(Action::Terminal));
+        assert_eq!(defaults.match_key(&alt_only, t), None);
+        assert_eq!(defaults.match_key(&ctrl_alt, keysyms::KEY_Escape), None);
+        let mut value = defaults_value();
+        value["bindings"]["terminal"] = serde_json::json!("Super+Enter");
+        let changed = parse_value(&value).unwrap();
+        assert_eq!(changed.match_key(&ctrl_alt, t), None);
+        assert_eq!(
+            changed.match_key(&super_only, keysyms::KEY_Return),
+            Some(Action::Terminal)
+        );
         let mut value = defaults_value();
         value["bindings"]["close"] = serde_json::json!("Alt+X");
         let custom = parse_value(&value).unwrap();

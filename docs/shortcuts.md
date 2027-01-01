@@ -7,7 +7,7 @@ remain unchanged when no file is supplied:
 | --- | --- |
 | `close` | Super+Q |
 | `launcher` | Super+Space |
-| `terminal` | Super+Enter |
+| `terminal` | Ctrl+Alt+T |
 | `fullscreen` | Super+F |
 | `cycle` | Alt+Tab |
 | `snap_left` | Super+Left |
@@ -38,7 +38,7 @@ Example configuration (all nine bindings are required):
   "bindings": {
     "close": "Alt+Q",
     "launcher": "Super+Space",
-    "terminal": "Super+Enter",
+    "terminal": "Ctrl+Alt+T",
     "fullscreen": "Super+F",
     "cycle": "Alt+Tab",
     "snap_left": "Super+Left",
@@ -55,7 +55,7 @@ a new validated map. No configuration file is created, rewritten or read
 automatically by the compositor. Existing unconfigured defaults remain
 available by omitting the option.
 
-Only exact canonical strings `Super+Key` or `Alt+Key` are accepted, where Key
+Only exact canonical strings `Super+Key`, `Alt+Key` or `Ctrl+Alt+Key` are accepted, where Key
 is an uppercase A–Z letter or Space, Enter, Tab, Left, Right, Up, Down. Unknown,
 missing or duplicate fields, duplicate chords, unsupported versions and
 plain, combined or reserved keys are rejected. No arbitrary command strings
