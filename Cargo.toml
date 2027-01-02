@@ -1,6 +1,6 @@
 [package]
 name = "bd-compositor"
-version = "0.5.0-dev"
+version = "0.5.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -12,7 +12,7 @@ xwayland = []
 drm = ["dep:rustix", "smithay/backend_drm", "smithay/backend_gbm", "smithay/backend_libinput", "smithay/backend_udev", "smithay/backend_session_libseat"]
 
 [dependencies]
-bd-bridge = { version = "=0.5.0-dev", path = "../bd-bridge" }
+bd-bridge = { version = "^0.5.0", path = "../bd-bridge" }
 smithay = { version = "=0.7.1", default-features = false, features = ["backend_winit", "desktop", "wayland_frontend", "xwayland"] }
 signal-hook = "0.3"
 rustix = { version = "=1.1.7", optional = true, features = ["termios", "process"] }
